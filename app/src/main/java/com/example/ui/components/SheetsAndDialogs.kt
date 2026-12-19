@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,11 +65,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClassifiedSmsEntity
 import com.example.data.model.SmsCategory
+import com.example.sms.SmsAddressUtils
 import com.example.sms.SmsNotificationHelper
 import com.example.ui.theme.BankDepositEmerald
 import com.example.ui.theme.BankWithdrawalRose
@@ -107,26 +113,52 @@ fun SmsDetailBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val rawSenderTitle = sms.senderName.ifBlank { sms.senderAddress }
+            val formattedSenderTitle = remember(rawSenderTitle, display.usePersianDigits) {
+                if (SmsAddressUtils.isPhoneLike(rawSenderTitle)) {
+                    PersianFormatters.isolateLtr(
+                        PersianFormatters.formatDigits(rawSenderTitle, display.usePersianDigits)
+                    )
+                } else {
+                    rawSenderTitle
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = sms.senderName.ifBlank { sms.senderAddress },
+                    text = formattedSenderTitle,
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary
                 )
-                Text(
-                    text = "${sms.senderAddress} • ${
-                        PersianFormatters.formatRelativeTimeFa(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = PersianFormatters.formatDigits(sms.senderAddress, display.usePersianDigits),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                    Text(
+                        text = PersianFormatters.formatRelativeTimeFa(
                             timestamp = sms.timestamp,
                             isRtl = display.isRtl,
                             usePersianDigits = display.usePersianDigits
-                        )
-                    }",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
-                )
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
             }
 
             // Full SMS Body
@@ -138,7 +170,7 @@ fun SmsDetailBottomSheet(
             ) {
                 Text(
                     text = sms.body,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                     color = TextPrimary,
                     modifier = Modifier.padding(16.dp)
                 )
@@ -189,7 +221,7 @@ fun SmsDetailBottomSheet(
                     FilterChip(
                         selected = selected,
                         onClick = { onChangeCategory(cat) },
-                        label = { Text(cat.shortLabelFa) },
+                        label = { Text(cat.displayShortLabel(display.isRtl)) },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = PayamYarTokens.Colors.SurfaceElevated,
                             selectedContainerColor = accent.copy(alpha = 0.2f),
@@ -307,6 +339,7 @@ fun SettingsBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -414,15 +447,27 @@ fun SettingsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = if (isDefaultSmsApp) "Active as Default SMS App" else "Default SMS App",
+                        text = if (isRtl) {
+                            if (isDefaultSmsApp) "فعال به‌عنوان برنامه پیش‌فرض پیامک" else "برنامه پیش‌فرض پیامک"
+                        } else {
+                            if (isDefaultSmsApp) "Active as Default SMS App" else "Default SMS App"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = if (isDefaultSmsApp) BankDepositEmerald else TextPrimary
                     )
                     Text(
-                        text = if (isDefaultSmsApp) {
-                            "Incoming and outgoing texts are managed directly by PayamYar with calm chimes and silent spam."
+                        text = if (isRtl) {
+                            if (isDefaultSmsApp) {
+                                "پیامک‌های ورودی و خروجی مستقیماً توسط پیام‌یار با اعلان آرام و فیلتر بی‌صدای تبلیغات مدیریت می‌شوند."
+                            } else {
+                                "پیام‌یار را به‌عنوان برنامه پیش‌فرض پیامک انتخاب کنید تا جایگزین کامل پیام‌رسان گوشی شود."
+                            }
                         } else {
-                            "Set PayamYar as your phone's default SMS app to replace your stock messenger completely."
+                            if (isDefaultSmsApp) {
+                                "Incoming and outgoing texts are managed directly by PayamYar with calm chimes and silent spam."
+                            } else {
+                                "Set PayamYar as your phone's default SMS app to replace your stock messenger completely."
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
@@ -443,7 +488,10 @@ fun SettingsBottomSheet(
                                 .heightIn(min = 48.dp)
                                 .testTag("settings_set_default_sms_button")
                         ) {
-                            Text("Set as Default SMS App", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = if (isRtl) "انتخاب به‌عنوان برنامه پیش‌فرض پیامک" else "Set as Default SMS App",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }
@@ -470,18 +518,18 @@ fun SettingsBottomSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "Notification tone",
+                            contentDescription = if (isRtl) "صدای اعلان" else "Notification tone",
                             tint = PayamYarTokens.Colors.AccentBlueBright,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
-                                text = "Notification Sound",
+                                text = if (isRtl) "صدای اعلان پیامک" else "Notification Sound",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Mellow Chime • Soft & calm",
+                                text = if (isRtl) "آوای ملایم • آرام و دلنشین" else "Mellow Chime • Soft & calm",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -506,11 +554,15 @@ fun SettingsBottomSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Preview sound",
+                                contentDescription = if (isRtl) "پخش نمونه" else "Preview sound",
                                 tint = PayamYarTokens.Colors.AccentBlueBright,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Text("Preview", style = MaterialTheme.typography.labelMedium, color = PayamYarTokens.Colors.AccentBlueBright)
+                            Text(
+                                text = if (isRtl) "پخش" else "Preview",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PayamYarTokens.Colors.AccentBlueBright
+                            )
                         }
                     }
                 }
@@ -539,7 +591,7 @@ fun SettingsBottomSheet(
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "${cat.shortLabelFa}: ${PersianFormatters.formatIntFa(count, displaySettings.usePersianDigits)}",
+                                text = "${cat.displayShortLabel(isRtl)}: ${PersianFormatters.formatIntFa(count, displaySettings.usePersianDigits)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = accent
                             )
@@ -568,8 +620,13 @@ fun SettingsBottomSheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
+                val unreadStr = PersianFormatters.formatIntFa(totalUnreadCount, displaySettings.usePersianDigits)
                 Text(
-                    text = if (totalUnreadCount > 0) "Mark all as read ($totalUnreadCount)" else "Mark all as read",
+                    text = if (isRtl) {
+                        if (totalUnreadCount > 0) "خوانده‌شده کردن همه ($unreadStr)" else "خوانده‌شده کردن همه"
+                    } else {
+                        if (totalUnreadCount > 0) "Mark all as read ($unreadStr)" else "Mark all as read"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = PersonalSky
                 )
@@ -592,7 +649,10 @@ fun SettingsBottomSheet(
             ) {
                 Icon(imageVector = Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Reclassify all messages", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = if (isRtl) "دسته‌بندی مجدد همه پیام‌ها" else "Reclassify all messages",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
 
             OutlinedButton(
@@ -614,7 +674,11 @@ fun SettingsBottomSheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Test parser with sample SMS", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Text(
+                    text = if (isRtl) "تست دسته‌بندی با پیامک نمونه" else "Test parser with sample SMS",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
             }
 
             if (!hasSmsPermission || !hasSendSmsPermission || !hasContactsPermission) {
@@ -631,10 +695,18 @@ fun SettingsBottomSheet(
                         .testTag("settings_request_permissions_button")
                 ) {
                     Text(
-                        text = if (!hasSmsPermission || !hasSendSmsPermission) {
-                            "Grant SMS (Read & Send) & Contacts access"
+                        text = if (isRtl) {
+                            if (!hasSmsPermission || !hasSendSmsPermission) {
+                                "اعطای دسترسی پیامک (خواندن و ارسال) و مخاطبین"
+                            } else {
+                                "اعطای دسترسی مخاطبین برای نمایش نام فرستنده"
+                            }
                         } else {
-                            "Grant Contacts access for sender names"
+                            if (!hasSmsPermission || !hasSendSmsPermission) {
+                                "Grant SMS (Read & Send) & Contacts access"
+                            } else {
+                                "Grant Contacts access for sender names"
+                            }
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = PayamYarTokens.Colors.AccentBlueBright
@@ -711,6 +783,7 @@ fun TestSmsDialog(
     onDismiss: () -> Unit,
     onSubmit: (sender: String, body: String) -> Unit
 ) {
+    val isRtl = LocalDisplaySettings.current.isRtl
     var sender by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
 
@@ -721,7 +794,10 @@ fun TestSmsDialog(
         textContentColor = TextSecondary,
         shape = RoundedCornerShape(PayamYarTokens.Radii.CardLarge),
         title = {
-            Text("Test SMS Classifier", style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = if (isRtl) "تست دسته‌بندی پیامک" else "Test SMS Classifier",
+                style = MaterialTheme.typography.titleLarge
+            )
         },
         text = {
             Column(
@@ -729,7 +805,11 @@ fun TestSmsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Paste any SMS text or pick a quick preset to test automatic sorting:",
+                    text = if (isRtl) {
+                        "متن هر پیامکی را وارد کنید یا یکی از نمونه‌های زیر را انتخاب کنید:"
+                    } else {
+                        "Paste any SMS text or pick a quick preset to test automatic sorting:"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -738,19 +818,19 @@ fun TestSmsDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QuickPresetChip("SnappFood Promo") {
+                    QuickPresetChip(if (isRtl) "تخفیف اسنپ‌فود" else "SnappFood Promo") {
                         sender = "SnappFood"
                         body = "مشتری عزیز، ۴۰٪ تخفیف ویژه سفارش بعدی تا امشب! کد تخفیف: FOOD40N"
                     }
-                    QuickPresetChip("BluBank Alert") {
+                    QuickPresetChip(if (isRtl) "تراکنش بلوبانک" else "BluBank Alert") {
                         sender = "BluBank"
                         body = "بلوبانک\nبرداشت از حساب: 485,000 تومان\nکارت: ****7291\nمانده: 12,450,000 تومان"
                     }
-                    QuickPresetChip("Digikala OTP") {
+                    QuickPresetChip(if (isRtl) "کد تایید دیجی‌کالا" else "Digikala OTP") {
                         sender = "Digikala"
                         body = "دیجی‌کالا: کد تایید ورود شما 649281 می‌باشد."
                     }
-                    QuickPresetChip("Tipax Courier") {
+                    QuickPresetChip(if (isRtl) "مرسوله تیپاکس" else "Tipax Courier") {
                         sender = "Tipax"
                         body = "مرسوله شما تحویل مامور پخش تیپاکس شد. کد تحویل: TPX-84920"
                     }
@@ -759,7 +839,7 @@ fun TestSmsDialog(
                 OutlinedTextField(
                     value = sender,
                     onValueChange = { sender = it },
-                    label = { Text("Sender (number or name)") },
+                    label = { Text(if (isRtl) "فرستنده (شماره یا نام)" else "Sender (number or name)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -776,7 +856,7 @@ fun TestSmsDialog(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text("SMS text") },
+                    label = { Text(if (isRtl) "متن پیامک" else "SMS text") },
                     minLines = 3,
                     maxLines = 5,
                     shape = RoundedCornerShape(14.dp),
@@ -805,7 +885,7 @@ fun TestSmsDialog(
                     .heightIn(min = 48.dp)
                     .testTag("test_sms_submit_button")
             ) {
-                Text("Classify & Add")
+                Text(if (isRtl) "دسته‌بندی و افزودن" else "Classify & Add")
             }
         },
         dismissButton = {
@@ -813,7 +893,7 @@ fun TestSmsDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = TextSecondary)
+                Text(if (isRtl) "لغو" else "Cancel", color = TextSecondary)
             }
         }
     )

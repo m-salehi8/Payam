@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
@@ -50,7 +51,7 @@ import com.example.data.local.ClassifiedSmsEntity
 import com.example.data.model.TransactionType
 import com.example.ui.BankingTotals
 import com.example.ui.components.EmptyCategoryCard
-import com.example.ui.components.HairlineCard
+import com.example.ui.components.GroupedListRowContainer
 import com.example.ui.components.LtrMonoCodeText
 import com.example.ui.components.SectionLabelHeader
 import com.example.ui.components.StaggeredEntrance
@@ -80,16 +81,22 @@ fun BankingScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp)
     ) {
-        item(key = "banking_hero") {
-            BankingSummaryHeroCard(totals = totals, txCount = transactions.size)
+        item(key = "banking_hero", contentType = "hero") {
+            BankingSummaryHeroCard(
+                totals = totals,
+                txCount = transactions.size,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
         }
 
         if (totals.banks.isNotEmpty()) {
-            item(key = "bank_filters") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "bank_filters", contentType = "filter_chips") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 16.dp)
+                ) {
                     item(key = "bank_all") {
                         FilterChip(
                             selected = selectedBank == null,
@@ -138,34 +145,39 @@ fun BankingScreen(
         }
 
         if (transactions.isEmpty()) {
-            item(key = "empty_banking") {
+            item(key = "empty_banking", contentType = "empty") {
                 EmptyCategoryCard(
                     icon = Icons.Rounded.AccountBalance,
                     accent = BankDepositEmerald,
                     title = if (display.isRtl) "تراکنش بانکی ثبت نشده" else "No bank alerts yet",
-                    subtitle = "Deposits, withdrawals, and balance notifications from your banks will automatically organize here."
+                    subtitle = if (display.isRtl) {
+                        "واریزها، برداشت‌ها و موجودی حساب‌های بانکی شما به‌صورت خودکار اینجا دسته‌بندی می‌شوند."
+                    } else {
+                        "Deposits, withdrawals, and balance notifications from your banks will automatically organize here."
+                    }
                 )
             }
         } else {
-            item(key = "banking_tx_section") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionLabelHeader(title = if (display.isRtl) "تراکنش‌ها" else "TRANSACTIONS")
-                    HairlineCard {
-                        transactions.forEachIndexed { idx, tx ->
-                            StaggeredEntrance(index = idx) {
-                                BankTransactionLedgerRow(
-                                    sms = tx,
-                                    onClick = { onOpenDetail(tx.id) }
-                                )
-                            }
-                            if (idx < transactions.lastIndex) {
-                                HorizontalDivider(
-                                    color = PayamYarTokens.Colors.HairlineDivider,
-                                    thickness = 0.7.dp,
-                                    modifier = Modifier.padding(start = 70.dp, end = 14.dp)
-                                )
-                            }
-                        }
+            item(key = "banking_tx_header", contentType = "section_header") {
+                SectionLabelHeader(
+                    title = if (display.isRtl) "تراکنش‌ها" else "TRANSACTIONS",
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+            itemsIndexed(
+                items = transactions,
+                key = { _, tx -> "bank_tx_${tx.id}" },
+                contentType = { _, _ -> "bank_tx_row" }
+            ) { idx, tx ->
+                GroupedListRowContainer(
+                    isFirst = idx == 0,
+                    isLast = idx == transactions.lastIndex
+                ) {
+                    StaggeredEntrance(index = idx) {
+                        BankTransactionLedgerRow(
+                            sms = tx,
+                            onClick = { onOpenDetail(tx.id) }
+                        )
                     }
                 }
             }
@@ -176,7 +188,8 @@ fun BankingScreen(
 @Composable
 private fun BankingSummaryHeroCard(
     totals: BankingTotals,
-    txCount: Int
+    txCount: Int,
+    modifier: Modifier = Modifier
 ) {
     val display = LocalDisplaySettings.current
     val net = totals.totalDeposits - totals.totalWithdrawals
@@ -187,7 +200,7 @@ private fun BankingSummaryHeroCard(
         shape = RoundedCornerShape(PayamYarTokens.Radii.CardLarge),
         color = PayamYarTokens.Colors.SurfaceCard,
         border = BorderStroke(1.dp, PayamYarTokens.Colors.HairlineBorder),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("banking_summary_card")
     ) {
@@ -210,7 +223,7 @@ private fun BankingSummaryHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (display.isRtl) "خالص جریان نقدی" else "Net Banking Cash Flow",
                         style = MaterialTheme.typography.labelMedium,
@@ -218,7 +231,13 @@ private fun BankingSummaryHeroCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "$netSign ${PersianFormatters.formatAmountFa(abs(net), display.usePersianDigits)} ${totals.currencyLabel}",
+                        text = PersianFormatters.formatSignedAmount(
+                            amount = abs(net),
+                            sign = netSign,
+                            currencyLabel = totals.currencyLabel,
+                            isRtl = display.isRtl,
+                            usePersianDigits = display.usePersianDigits
+                        ),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = netColor
@@ -231,8 +250,9 @@ private fun BankingSummaryHeroCard(
                         .border(1.dp, PayamYarTokens.Colors.HairlineBorder, RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
+                    val countStr = PersianFormatters.formatIntFa(txCount, display.usePersianDigits)
                     Text(
-                        text = "${PersianFormatters.formatIntFa(txCount, display.usePersianDigits)} txns",
+                        text = if (display.isRtl) "$countStr تراکنش" else "$countStr txns",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary
                     )
@@ -247,16 +267,26 @@ private fun BankingSummaryHeroCard(
             ) {
                 LedgerStatPill(
                     title = if (display.isRtl) "مجموع واریز" else "Total Deposits",
-                    amount = "+ ${PersianFormatters.formatAmountFa(totals.totalDeposits, display.usePersianDigits)}",
-                    unit = totals.currencyLabel,
+                    formattedValue = PersianFormatters.formatSignedAmount(
+                        amount = totals.totalDeposits,
+                        sign = "+",
+                        currencyLabel = totals.currencyLabel,
+                        isRtl = display.isRtl,
+                        usePersianDigits = display.usePersianDigits
+                    ),
                     accent = BankDepositEmerald,
                     container = BankDepositContainer,
                     modifier = Modifier.weight(1f)
                 )
                 LedgerStatPill(
                     title = if (display.isRtl) "مجموع برداشت" else "Total Withdrawals",
-                    amount = "- ${PersianFormatters.formatAmountFa(totals.totalWithdrawals, display.usePersianDigits)}",
-                    unit = totals.currencyLabel,
+                    formattedValue = PersianFormatters.formatSignedAmount(
+                        amount = totals.totalWithdrawals,
+                        sign = "-",
+                        currencyLabel = totals.currencyLabel,
+                        isRtl = display.isRtl,
+                        usePersianDigits = display.usePersianDigits
+                    ),
                     accent = BankWithdrawalRose,
                     container = BankWithdrawalContainer,
                     modifier = Modifier.weight(1f)
@@ -269,8 +299,7 @@ private fun BankingSummaryHeroCard(
 @Composable
 private fun LedgerStatPill(
     title: String,
-    amount: String,
-    unit: String,
+    formattedValue: String,
     accent: Color,
     container: Color,
     modifier: Modifier = Modifier
@@ -285,7 +314,7 @@ private fun LedgerStatPill(
     ) {
         Text(text = title, style = MaterialTheme.typography.labelSmall, color = accent)
         Text(
-            text = "$amount $unit",
+            text = formattedValue,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = TextPrimary,
@@ -355,14 +384,20 @@ private fun BankTransactionLedgerRow(
                 )
                 if (sms.amount != null && sms.amount > 0L) {
                     Text(
-                        text = "$prefix ${PersianFormatters.formatAmountFa(sms.amount, display.usePersianDigits)} ${PersianFormatters.formatCurrencyLabel(sms.currencyLabel, display.isRtl)}",
+                        text = PersianFormatters.formatSignedAmount(
+                            amount = sms.amount,
+                            sign = prefix,
+                            currencyLabel = sms.currencyLabel,
+                            isRtl = display.isRtl,
+                            usePersianDigits = display.usePersianDigits
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = accent
                     )
                 } else {
                     Text(
-                        text = txType.labelFa,
+                        text = txType.displayLabel(display.isRtl),
                         style = MaterialTheme.typography.labelMedium,
                         color = accent
                     )
@@ -375,8 +410,9 @@ private fun BankTransactionLedgerRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!sms.balanceText.isNullOrBlank()) {
+                    val balPrefix = if (display.isRtl) "مانده: " else "Bal: "
                     Text(
-                        text = "Bal: ${PersianFormatters.formatDigits(sms.balanceText, display.usePersianDigits)}",
+                        text = "$balPrefix${PersianFormatters.formatDigits(sms.balanceText, display.usePersianDigits)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         maxLines = 1,

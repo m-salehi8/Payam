@@ -5,7 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import com.example.data.local.ClassifiedSmsEntity
+import com.example.sms.SmsAddressUtils
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -20,6 +28,7 @@ enum class MessageEntityType {
     AMOUNT
 }
 
+@Immutable
 data class DetectedMessageEntity(
     val type: MessageEntityType,
     val label: String,
@@ -27,6 +36,7 @@ data class DetectedMessageEntity(
     val displayText: String
 )
 
+@Immutable
 data class JalaliDate(
     val year: Int,
     val month: Int,
@@ -34,6 +44,9 @@ data class JalaliDate(
 )
 
 object PersianFormatters {
+
+    private const val LRI = "\u2066" // Unicode Left-to-Right Isolate
+    private const val PDI = "\u2069" // Unicode Pop Directional Isolate
 
     private val JALALI_MONTHS_FA = arrayOf(
         "",
@@ -54,6 +67,32 @@ object PersianFormatters {
         RegexOption.IGNORE_CASE
     )
     private val OTP_FALLBACK_REGEX = Regex("""(?<!\d)(\d{4,8})(?!\d)""")
+
+    // ThreadLocal formatters prevent allocating SimpleDateFormat / DecimalFormat on every list row recomposition
+    private val AMOUNT_FORMATTER = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("#,###", DecimalFormatSymbols(Locale.US))
+    }
+    private val TIME_HH_MM_FORMATTER = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.US)
+    }
+    private val SHORT_DATE_FORMATTER = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM d", Locale.US)
+    }
+    private val SEPARATOR_DATE_FORMATTER = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("EEE, MMM d", Locale.US)
+    }
+    private val RELATIVE_FALLBACK_FORMATTER = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM d • HH:mm", Locale.US)
+    }
+
+    /**
+     * Wraps phone numbers, OTP codes, URLs, or signed amounts in Unicode Left-to-Right Isolate
+     * markers (LRI/PDI) so they never scramble or invert signs inside Persian RTL strings.
+     */
+    fun isolateLtr(text: String): String {
+        if (text.isEmpty()) return text
+        return "$LRI$text$PDI"
+    }
 
     fun toPersianDigits(input: String): String {
         val sb = StringBuilder(input.length)
@@ -90,9 +129,25 @@ object PersianFormatters {
         formatDigits(value.toString(), usePersianDigits)
 
     fun formatAmountFa(amount: Long, usePersianDigits: Boolean = false): String {
-        val symbols = DecimalFormatSymbols(Locale.US)
-        val formatted = DecimalFormat("#,###", symbols).format(amount)
+        val formatted = AMOUNT_FORMATTER.get()!!.format(amount)
         return formatDigits(formatted, usePersianDigits)
+    }
+
+    /**
+     * Formats a signed numeric amount (e.g. "+120,000 تومان" or "-485,000 ریال") with
+     * proper LTR isolation around the sign + digits so the +/- sign never jumps in Persian RTL.
+     */
+    fun formatSignedAmount(
+        amount: Long,
+        sign: String,
+        currencyLabel: String?,
+        isRtl: Boolean,
+        usePersianDigits: Boolean
+    ): String {
+        val num = formatAmountFa(amount, usePersianDigits)
+        val signedNum = if (sign.isNotBlank()) isolateLtr("$sign$num") else isolateLtr(num)
+        val unit = formatCurrencyLabel(currencyLabel, isRtl)
+        return "$signedNum $unit"
     }
 
     fun formatCurrencyLabel(label: String?, isRtl: Boolean = false): String = when (label?.trim()) {
@@ -142,15 +197,17 @@ object PersianFormatters {
     }
 
     fun isSameDay(ts1: Long, ts2: Long): Boolean {
-        val c1 = Calendar.getInstance().apply { timeInMillis = ts1 }
-        val c2 = Calendar.getInstance().apply { timeInMillis = ts2 }
-        return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
-            c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = ts1
+        val y1 = cal.get(Calendar.YEAR)
+        val d1 = cal.get(Calendar.DAY_OF_YEAR)
+        cal.timeInMillis = ts2
+        return y1 == cal.get(Calendar.YEAR) && d1 == cal.get(Calendar.DAY_OF_YEAR)
     }
 
     fun formatClockTime(timestamp: Long, usePersianDigits: Boolean = false): String {
-        val sdf = SimpleDateFormat("HH:mm", Locale.US)
-        return formatDigits(sdf.format(Date(timestamp)), usePersianDigits)
+        val formatted = TIME_HH_MM_FORMATTER.get()!!.format(Date(timestamp))
+        return isolateLtr(formatDigits(formatted, usePersianDigits))
     }
 
     /**
@@ -163,25 +220,33 @@ object PersianFormatters {
         usePersianDigits: Boolean = false,
         now: Long = System.currentTimeMillis()
     ): String {
-        val yesterday = Calendar.getInstance().apply {
-            timeInMillis = now
-            add(Calendar.DAY_OF_YEAR, -1)
-        }.timeInMillis
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val nowYear = cal.get(Calendar.YEAR)
+        val nowDay = cal.get(Calendar.DAY_OF_YEAR)
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yestYear = cal.get(Calendar.YEAR)
+        val yestDay = cal.get(Calendar.DAY_OF_YEAR)
+
+        cal.timeInMillis = timestamp
+        val tsYear = cal.get(Calendar.YEAR)
+        val tsDay = cal.get(Calendar.DAY_OF_YEAR)
 
         val raw = when {
-            isSameDay(timestamp, now) -> formatClockTime(timestamp, usePersianDigits = false)
-            isSameDay(timestamp, yesterday) -> if (isRtl) "دیروز" else "Yesterday"
+            tsYear == nowYear && tsDay == nowDay ->
+                return formatClockTime(timestamp, usePersianDigits = usePersianDigits)
+            tsYear == yestYear && tsDay == yestDay ->
+                if (isRtl) "دیروز" else "Yesterday"
             useJalali -> {
-                val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
                 val j = gregorianToJalali(
-                    cal.get(Calendar.YEAR),
+                    tsYear,
                     cal.get(Calendar.MONTH) + 1,
                     cal.get(Calendar.DAY_OF_MONTH)
                 )
                 val monthName = if (isRtl) JALALI_MONTHS_FA[j.month] else JALALI_MONTHS_EN[j.month]
                 "${j.day} $monthName"
             }
-            else -> SimpleDateFormat("MMM d", Locale.US).format(Date(timestamp))
+            else -> SHORT_DATE_FORMATTER.get()!!.format(Date(timestamp))
         }
         return formatDigits(raw, usePersianDigits)
     }
@@ -196,25 +261,31 @@ object PersianFormatters {
         usePersianDigits: Boolean = false,
         now: Long = System.currentTimeMillis()
     ): String {
-        val yesterday = Calendar.getInstance().apply {
-            timeInMillis = now
-            add(Calendar.DAY_OF_YEAR, -1)
-        }.timeInMillis
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val nowYear = cal.get(Calendar.YEAR)
+        val nowDay = cal.get(Calendar.DAY_OF_YEAR)
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yestYear = cal.get(Calendar.YEAR)
+        val yestDay = cal.get(Calendar.DAY_OF_YEAR)
+
+        cal.timeInMillis = timestamp
+        val tsYear = cal.get(Calendar.YEAR)
+        val tsDay = cal.get(Calendar.DAY_OF_YEAR)
 
         val raw = when {
-            isSameDay(timestamp, now) -> if (isRtl) "امروز" else "Today"
-            isSameDay(timestamp, yesterday) -> if (isRtl) "دیروز" else "Yesterday"
+            tsYear == nowYear && tsDay == nowDay -> if (isRtl) "امروز" else "Today"
+            tsYear == yestYear && tsDay == yestDay -> if (isRtl) "دیروز" else "Yesterday"
             useJalali -> {
-                val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
                 val j = gregorianToJalali(
-                    cal.get(Calendar.YEAR),
+                    tsYear,
                     cal.get(Calendar.MONTH) + 1,
                     cal.get(Calendar.DAY_OF_MONTH)
                 )
                 val monthName = if (isRtl) JALALI_MONTHS_FA[j.month] else JALALI_MONTHS_EN[j.month]
                 "${j.day} $monthName ${j.year}"
             }
-            else -> SimpleDateFormat("EEE, MMM d", Locale.US).format(Date(timestamp))
+            else -> SEPARATOR_DATE_FORMATTER.get()!!.format(Date(timestamp))
         }
         return formatDigits(raw, usePersianDigits)
     }
@@ -233,10 +304,10 @@ object PersianFormatters {
         val raw = if (isRtl) {
             when {
                 minutes < 1 -> "هم‌اکنون"
-                minutes < 60 -> "${minutes} دقیقه پیش"
-                hours < 24 -> "${hours} ساعت پیش"
+                minutes < 60 -> "$minutes دقیقه پیش"
+                hours < 24 -> "$hours ساعت پیش"
                 days == 1L -> "دیروز"
-                days < 7 -> "${days} روز پیش"
+                days < 7 -> "$days روز پیش"
                 else -> formatRowTime(timestamp, isRtl = true, useJalali = true, usePersianDigits = false, now = now)
             }
         } else {
@@ -246,10 +317,7 @@ object PersianFormatters {
                 hours < 24 -> "${hours}h ago"
                 days == 1L -> "Yesterday"
                 days < 7 -> "${days}d ago"
-                else -> {
-                    val sdf = SimpleDateFormat("MMM d • HH:mm", Locale.US)
-                    sdf.format(Date(timestamp))
-                }
+                else -> RELATIVE_FALLBACK_FORMATTER.get()!!.format(Date(timestamp))
             }
         }
         return formatDigits(raw, usePersianDigits)
@@ -257,6 +325,7 @@ object PersianFormatters {
 
     /**
      * Detects tappable OTP codes, links, phone numbers, and amounts inside any SMS message.
+     * Should be invoked on Dispatchers.Default for smooth 60/120fps scrolling.
      */
     fun extractMessageEntities(
         sms: ClassifiedSmsEntity,
@@ -265,7 +334,8 @@ object PersianFormatters {
     ): List<DetectedMessageEntity> {
         val entities = mutableListOf<DetectedMessageEntity>()
         val seenValues = mutableSetOf<String>()
-        val normalizedBody = toPersianDigits(sms.body)
+        val scanBody = if (sms.body.length > 1500) sms.body.substring(0, 1500) else sms.body
+        val normalizedBody = toPersianDigits(scanBody)
 
         // 1) OTP / Promo / Tracking code from parser or heuristic
         val parsedOtp = sms.otpCode?.takeIf { it.isNotBlank() }
@@ -298,7 +368,7 @@ object PersianFormatters {
 
         // 2) Monetary amount (parsed or regex)
         if (sms.amount != null && sms.amount > 0L) {
-            val amountStr = "${formatAmountFa(sms.amount, usePersianDigits)} ${formatCurrencyLabel(sms.currencyLabel, isRtl)}"
+            val amountStr = "${isolateLtr(formatAmountFa(sms.amount, usePersianDigits))} ${formatCurrencyLabel(sms.currencyLabel, isRtl)}"
             if (seenValues.add("amt:${sms.amount}")) {
                 entities.add(
                     DetectedMessageEntity(
@@ -313,7 +383,7 @@ object PersianFormatters {
             AMOUNT_REGEX.find(normalizedBody)?.let { match ->
                 val rawNum = match.groupValues[1]
                 val rawUnit = match.groupValues[2]
-                val display = formatDigits("$rawNum ${formatCurrencyLabel(rawUnit, isRtl)}", usePersianDigits)
+                val display = "${isolateLtr(formatDigits(rawNum, usePersianDigits))} ${formatCurrencyLabel(rawUnit, isRtl)}"
                 if (seenValues.add("amt:$rawNum")) {
                     entities.add(
                         DetectedMessageEntity(
@@ -328,7 +398,7 @@ object PersianFormatters {
         }
 
         // 3) Links
-        URL_REGEX.findAll(sms.body).take(2).forEach { match ->
+        URL_REGEX.findAll(scanBody).take(2).forEach { match ->
             val rawUrl = match.value.trimEnd('.', ',', ')', ']', '،')
             val fullUrl = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
             if (seenValues.add("url:$fullUrl")) {
@@ -339,7 +409,7 @@ object PersianFormatters {
                         type = MessageEntityType.LINK,
                         label = if (isRtl) "لینک" else "Link",
                         value = fullUrl,
-                        displayText = shortHost
+                        displayText = isolateLtr(shortHost)
                     )
                 )
             }
@@ -354,7 +424,7 @@ object PersianFormatters {
                         type = MessageEntityType.PHONE,
                         label = if (isRtl) "تماس" else "Phone",
                         value = phone,
-                        displayText = formatDigits(phone, usePersianDigits)
+                        displayText = isolateLtr(formatDigits(phone, usePersianDigits))
                     )
                 )
             }
@@ -397,5 +467,94 @@ object PersianFormatters {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    /**
+     * Opens Android's native Contact creation screen pre-filled with the unknown phone number.
+     * Requires zero write-contacts permission.
+     */
+    fun openAddToContacts(context: Context, phoneNumber: String) {
+        if (phoneNumber.isBlank()) return
+        val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+            type = ContactsContract.RawContacts.CONTENT_TYPE
+            putExtra(ContactsContract.Intents.Insert.PHONE, phoneNumber.trim())
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    /**
+     * Extracts 1-2 clean initials for saved contact or brand names.
+     * Returns empty string for raw phone numbers so avatars can render a Person glyph instead of "+" or "0".
+     */
+    fun extractAvatarInitials(displayName: String): String {
+        val trimmed = displayName.trim()
+        if (trimmed.isEmpty() || SmsAddressUtils.isPhoneLike(trimmed)) return ""
+        val words = trimmed.split(Regex("[\\s‌\\-_]+")).filter { it.isNotBlank() }
+        return when {
+            words.size >= 2 -> {
+                val first = words[0].firstOrNull()?.uppercaseChar() ?: return ""
+                val second = words[1].firstOrNull()?.uppercaseChar() ?: return first.toString()
+                val isPersian = first in '\u0600'..'\u06FF' || second in '\u0600'..'\u06FF'
+                if (isPersian) "$first $second" else "$first$second"
+            }
+            words.size == 1 -> words[0].firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+            else -> ""
+        }
+    }
+
+    /**
+     * Normalizes Persian/Arabic digits and Arabic ي/ك characters for resilient Persian search matching.
+     */
+    fun normalizeForSearch(input: String): String {
+        if (input.isEmpty()) return ""
+        val sb = StringBuilder(input.length)
+        for (c in input) {
+            when (c) {
+                in '۰'..'۹' -> sb.append(('0' + (c - '۰')))
+                in '٠'..'٩' -> sb.append(('0' + (c - '٠')))
+                'ي', 'ى' -> sb.append('ی')
+                'ك' -> sb.append('ک')
+                'ۀ', 'ة' -> sb.append('ه')
+                else -> sb.append(c.lowercaseChar())
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Highlights all occurrences of [query] inside [text] (digit- and Arabic/Persian-normalized).
+     */
+    fun buildHighlightedText(
+        text: String,
+        query: String,
+        highlightBg: Color,
+        highlightColor: Color
+    ): AnnotatedString {
+        val cleanQuery = normalizeForSearch(query.trim())
+        if (cleanQuery.isEmpty() || text.isEmpty()) return AnnotatedString(text)
+        val normalizedText = normalizeForSearch(text)
+        // Only apply index spans when 1:1 char length matches (true for all our single-char normalizations)
+        if (normalizedText.length != text.length) return AnnotatedString(text)
+
+        return buildAnnotatedString {
+            append(text)
+            var startIndex = 0
+            while (startIndex < normalizedText.length) {
+                val found = normalizedText.indexOf(cleanQuery, startIndex)
+                if (found < 0) break
+                val endIndex = (found + cleanQuery.length).coerceAtMost(text.length)
+                addStyle(
+                    style = SpanStyle(
+                        background = highlightBg,
+                        color = highlightColor,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start = found,
+                    end = endIndex
+                )
+                startIndex = endIndex
+            }
+        }
     }
 }

@@ -30,9 +30,9 @@ import androidx.compose.ui.unit.dp
  */
 @Immutable
 data class DisplaySettings(
-    val isRtl: Boolean = false,
-    val usePersianDigits: Boolean = false,
-    val useJalaliCalendar: Boolean = false,
+    val isRtl: Boolean = true,
+    val usePersianDigits: Boolean = true,
+    val useJalaliCalendar: Boolean = true,
     val reduceMotion: Boolean = false
 )
 

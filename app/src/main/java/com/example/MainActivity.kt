@@ -70,6 +70,10 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
 
         val senderFromNotification = intent.getStringExtra(SmsNotificationHelper.EXTRA_OPEN_SENDER)
+            ?: intent.data?.takeIf { it.scheme.equals("payamyar", ignoreCase = true) && it.host == "thread" }
+                ?.lastPathSegment
+                ?.let { Uri.decode(it) }
+
         if (!senderFromNotification.isNullOrBlank()) {
             viewModel.openThread(senderFromNotification)
             return

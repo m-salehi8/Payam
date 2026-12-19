@@ -28,17 +28,22 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
@@ -57,14 +63,20 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -78,9 +90,11 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,11 +110,14 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClassifiedSmsEntity
 import com.example.data.model.SmsCategory
+import com.example.sms.SimSlotInfo
+import com.example.sms.SmsAddressUtils
 import com.example.ui.ConversationThread
 import com.example.ui.components.LtrMonoCodeText
 import com.example.ui.components.MotionTokens
@@ -120,14 +137,26 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.util.DetectedMessageEntity
 import com.example.ui.util.MessageEntityType
 import com.example.ui.util.PersianFormatters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class DeliveryStatus {
     SENDING,
     SENT,
     FAILED
 }
+
+@Immutable
+private data class ChatRowUiModel(
+    val msg: ClassifiedSmsEntity,
+    val showDatePill: Boolean,
+    val datePillLabel: String,
+    val isGroupedWithPrev: Boolean,
+    val isLastInGroup: Boolean,
+    val clockTime: String
+)
 
 private const val GROUP_WINDOW_MS = 5L * 60L * 1000L
 
@@ -146,31 +175,114 @@ fun FullScreenConversationView(
     modifier: Modifier = Modifier,
     isPinned: Boolean = false,
     isMuted: Boolean = false,
+    isArchived: Boolean = false,
     failedDraftBody: String? = null,
     onRetrySend: ((String) -> Unit)? = null,
     onTogglePin: (() -> Unit)? = null,
     onToggleMute: (() -> Unit)? = null,
+    onToggleArchive: (() -> Unit)? = null,
+    onMarkUnread: (() -> Unit)? = null,
+    availableSims: List<SimSlotInfo> = emptyList(),
+    selectedSimSubscriptionId: Int? = null,
+    onSelectSim: (Int) -> Unit = {},
+    showEnableDualSimPrompt: Boolean = false,
+    onRequestPhoneStatePermission: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
     val display = LocalDisplaySettings.current
     val isRtl = display.isRtl
     var showMenu by remember { mutableStateOf(false) }
     var showQuickAttach by remember { mutableStateOf(false) }
+    var dismissedAddContactBar by remember(thread.canonicalKey) { mutableStateOf(false) }
 
     val avatarAccent = senderAvatarColor(thread.senderAddress)
-    val initial = thread.senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val avatarInitials = remember(thread.senderName) {
+        PersianFormatters.extractAvatarInitials(thread.senderName)
+    }
+    val canAddToContacts = !thread.isSavedContact && SmsAddressUtils.isPhoneLike(thread.senderAddress)
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
 
-    // Smoothly scroll to the newest message when opening or sending
-    LaunchedEffect(thread.senderAddress, thread.messages.size, isSending) {
-        if (thread.messages.isNotEmpty()) {
-            val targetIdx = thread.messages.lastIndex + if (isSending) 1 else 0
-            if (display.reduceMotion) {
-                listState.scrollToItem(targetIdx.coerceAtLeast(0))
+    // Precompute date separators, consecutive grouping & clock strings once when messages change
+    // so LazyColumn scrolling performs zero Calendar/SimpleDateFormat allocations.
+    val chatRows = remember(
+        thread.messages,
+        display.isRtl,
+        display.useJalaliCalendar,
+        display.usePersianDigits
+    ) {
+        val nowMs = System.currentTimeMillis()
+        thread.messages.mapIndexed { index, msg ->
+            val prev = thread.messages.getOrNull(index - 1)
+            val next = thread.messages.getOrNull(index + 1)
+            val showDatePill = prev == null || !PersianFormatters.isSameDay(prev.timestamp, msg.timestamp)
+            val isGroupedWithPrev = !showDatePill &&
+                prev != null &&
+                prev.isOutgoing == msg.isOutgoing &&
+                (msg.timestamp - prev.timestamp) in 0L..GROUP_WINDOW_MS
+            val isLastInGroup = next == null ||
+                !PersianFormatters.isSameDay(msg.timestamp, next.timestamp) ||
+                next.isOutgoing != msg.isOutgoing ||
+                (next.timestamp - msg.timestamp) !in 0L..GROUP_WINDOW_MS
+            ChatRowUiModel(
+                msg = msg,
+                showDatePill = showDatePill,
+                datePillLabel = if (showDatePill) {
+                    PersianFormatters.formatDateSeparator(
+                        timestamp = msg.timestamp,
+                        isRtl = display.isRtl,
+                        useJalali = display.useJalaliCalendar,
+                        usePersianDigits = display.usePersianDigits,
+                        now = nowMs
+                    )
+                } else {
+                    ""
+                },
+                isGroupedWithPrev = isGroupedWithPrev,
+                isLastInGroup = isLastInGroup,
+                clockTime = if (isLastInGroup) {
+                    PersianFormatters.formatClockTime(msg.timestamp, display.usePersianDigits)
+                } else {
+                    ""
+                }
+            )
+        }
+    }
+
+    val totalItemsCount = chatRows.size +
+        (if (isSending) 1 else 0) +
+        (if (!failedDraftBody.isNullOrBlank() && onRetrySend != null && !isSending) 1 else 0)
+    val lastMessageId = thread.messages.lastOrNull()?.id
+
+    // Snap immediately to bottom on first open; smoothly animate on new messages / sending / retry
+    var hasInitiallyScrolled by remember(thread.senderAddress) { mutableStateOf(false) }
+    LaunchedEffect(thread.senderAddress, totalItemsCount, lastMessageId) {
+        if (totalItemsCount > 0) {
+            val targetIdx = (totalItemsCount - 1).coerceAtLeast(0)
+            if (!hasInitiallyScrolled || display.reduceMotion) {
+                listState.scrollToItem(targetIdx)
+                hasInitiallyScrolled = true
             } else {
-                listState.animateScrollToItem(targetIdx.coerceAtLeast(0))
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
+    // Keep newest message visible when the soft keyboard opens while user is near the bottom
+    LaunchedEffect(imeBottomPx) {
+        if (imeBottomPx > 0 && totalItemsCount > 0) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (lastVisible >= (totalItemsCount - 4).coerceAtLeast(0)) {
+                val targetIdx = (totalItemsCount - 1).coerceAtLeast(0)
+                if (display.reduceMotion) {
+                    listState.scrollToItem(targetIdx)
+                } else {
+                    listState.animateScrollToItem(targetIdx)
+                }
             }
         }
     }
@@ -197,6 +309,16 @@ fun FullScreenConversationView(
         Modifier
     }
 
+    val displayHeaderName = remember(thread.senderName, display.usePersianDigits) {
+        if (SmsAddressUtils.isPhoneLike(thread.senderName)) {
+            PersianFormatters.isolateLtr(
+                PersianFormatters.formatDigits(thread.senderName, display.usePersianDigits)
+            )
+        } else {
+            thread.senderName
+        }
+    }
+
     MidnightGradientBackdrop(
         ambientAccent = avatarAccent,
         showTopGlow = true,
@@ -205,16 +327,14 @@ fun FullScreenConversationView(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))
         ) {
-            // Minimal translucent dark chat header
+            // Minimal translucent dark chat header extending cleanly behind status bar
             Surface(
                 color = PayamYarTokens.Colors.SurfaceCard.copy(alpha = 0.88f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
+                Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -241,12 +361,22 @@ fun FullScreenConversationView(
                                 .border(1.dp, avatarAccent.copy(alpha = 0.42f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = initial,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = avatarAccent
-                            )
+                            if (avatarInitials.isNotEmpty()) {
+                                Text(
+                                    text = avatarInitials,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = avatarAccent,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = avatarAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         Column(
@@ -259,7 +389,7 @@ fun FullScreenConversationView(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = thread.senderName,
+                                    text = displayHeaderName,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
@@ -319,7 +449,11 @@ fun FullScreenConversationView(
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                if (isPinned) "Unpin conversation" else "Pin conversation",
+                                                text = if (isRtl) {
+                                                    if (isPinned) "برداشتن سنجاق" else "سنجاق کردن گفتگو"
+                                                } else {
+                                                    if (isPinned) "Unpin conversation" else "Pin conversation"
+                                                },
                                                 color = TextPrimary
                                             )
                                         },
@@ -340,7 +474,11 @@ fun FullScreenConversationView(
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                if (isMuted) "Unmute notifications" else "Mute notifications",
+                                                text = if (isRtl) {
+                                                    if (isMuted) "فعال‌سازی اعلان" else "بی‌صدا کردن اعلان"
+                                                } else {
+                                                    if (isMuted) "Unmute notifications" else "Mute notifications"
+                                                },
                                                 color = TextPrimary
                                             )
                                         },
@@ -357,8 +495,80 @@ fun FullScreenConversationView(
                                         }
                                     )
                                 }
+                                if (canAddToContacts) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isRtl) "افزودن به مخاطبین" else "Add to contacts",
+                                                color = TextPrimary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.PersonAdd,
+                                                contentDescription = null,
+                                                tint = PayamYarTokens.Colors.AccentBlueBright
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            PersianFormatters.openAddToContacts(context, thread.senderAddress)
+                                        }
+                                    )
+                                }
+                                if (onMarkUnread != null && thread.messages.any { !it.isOutgoing }) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isRtl) "علامت‌گذاری خوانده‌نشده" else "Mark as unread",
+                                                color = TextPrimary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.MarkChatUnread,
+                                                contentDescription = null,
+                                                tint = PayamYarTokens.Colors.AccentBlueBright
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onMarkUnread()
+                                        }
+                                    )
+                                }
+                                if (onToggleArchive != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isRtl) {
+                                                    if (isArchived) "خروج از بایگانی" else "بایگانی گفتگو"
+                                                } else {
+                                                    if (isArchived) "Unarchive conversation" else "Archive conversation"
+                                                },
+                                                color = TextPrimary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                                contentDescription = null,
+                                                tint = DiscountAmber
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onToggleArchive()
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = { Text("Move sender to Spam", color = TextPrimary) },
+                                    text = {
+                                        Text(
+                                            if (isRtl) "انتقال فرستنده به هرزنامه" else "Move sender to Spam",
+                                            color = TextPrimary
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(Icons.Rounded.Block, contentDescription = null, tint = TextSecondary)
                                     },
@@ -368,19 +578,99 @@ fun FullScreenConversationView(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Move sender to Coupons", color = DiscountAmber) },
+                                    text = {
+                                        Text(
+                                            if (isRtl) "انتقال فرستنده به تخفیف‌ها" else "Move sender to Coupons",
+                                            color = DiscountAmber
+                                        )
+                                    },
                                     onClick = {
                                         showMenu = false
                                         onMoveSenderToCategory(SmsCategory.DISCOUNT)
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Move sender to Banking", color = BankDepositEmerald) },
+                                    text = {
+                                        Text(
+                                            if (isRtl) "انتقال فرستنده به بانکی" else "Move sender to Banking",
+                                            color = BankDepositEmerald
+                                        )
+                                    },
                                     onClick = {
                                         showMenu = false
                                         onMoveSenderToCategory(SmsCategory.BANKING)
                                     }
                                 )
+                            }
+                        }
+                    }
+                    // Sleek quick "Add to Contacts" strip for unknown real phone numbers
+                    AnimatedVisibility(visible = canAddToContacts && !dismissedAddContactBar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.08f))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PersonAdd,
+                                    contentDescription = null,
+                                    tint = PayamYarTokens.Colors.AccentBlueBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isRtl) "شماره ناشناس است" else "Unknown number",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        PersianFormatters.openAddToContacts(context, thread.senderAddress)
+                                    },
+                                    shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                                    color = PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.42f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_add_to_contacts_button")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isRtl) "افزودن به مخاطبین" else "Add to Contacts",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = PayamYarTokens.Colors.AccentBlueBright
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { dismissedAddContactBar = true },
+                                    modifier = Modifier.testTag("chat_dismiss_add_contact_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Done,
+                                        contentDescription = if (isRtl) "بستن" else "Dismiss",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -396,38 +686,29 @@ fun FullScreenConversationView(
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
             ) {
-                itemsIndexed(thread.messages, key = { _, msg -> "chat_msg_${msg.id}" }) { index, msg ->
-                    val prev = thread.messages.getOrNull(index - 1)
-                    val next = thread.messages.getOrNull(index + 1)
-
-                    val showDatePill = prev == null || !PersianFormatters.isSameDay(prev.timestamp, msg.timestamp)
-                    val isGroupedWithPrev = !showDatePill &&
-                        prev != null &&
-                        prev.isOutgoing == msg.isOutgoing &&
-                        (msg.timestamp - prev.timestamp) in 0L..GROUP_WINDOW_MS
-                    val isLastInGroup = next == null ||
-                        !PersianFormatters.isSameDay(msg.timestamp, next.timestamp) ||
-                        next.isOutgoing != msg.isOutgoing ||
-                        (next.timestamp - msg.timestamp) !in 0L..GROUP_WINDOW_MS
-
-                    if (showDatePill) {
+                itemsIndexed(
+                    items = chatRows,
+                    key = { _, row -> "chat_msg_${row.msg.id}" },
+                    contentType = { _, _ -> "chat_bubble" }
+                ) { index, row ->
+                    if (row.showDatePill) {
                         DateSeparatorPill(
-                            timestamp = msg.timestamp,
+                            label = row.datePillLabel,
                             modifier = Modifier.padding(top = if (index == 0) 2.dp else 14.dp, bottom = 10.dp)
                         )
-                    } else if (!isGroupedWithPrev) {
+                    } else if (!row.isGroupedWithPrev) {
                         Spacer(modifier = Modifier.height(10.dp))
                     } else {
                         Spacer(modifier = Modifier.height(3.dp))
                     }
 
                     ChatMessageBubble(
-                        msg = msg,
-                        isLastInGroup = isLastInGroup,
-                        showTimestamp = isLastInGroup,
+                        msg = row.msg,
+                        isLastInGroup = row.isLastInGroup,
+                        clockTime = row.clockTime,
                         deliveryStatus = DeliveryStatus.SENT,
-                        animateEntrance = index >= (thread.messages.size - 2).coerceAtLeast(0),
-                        onClick = { onOpenMessageDetail(msg.id) },
+                        animateEntrance = index >= (chatRows.size - 2).coerceAtLeast(0),
+                        onClick = { onOpenMessageDetail(row.msg.id) },
                         onCopiedFeedback = onCopiedFeedback
                     )
                 }
@@ -510,7 +791,7 @@ fun FullScreenConversationView(
                 }
             }
 
-            // Bottom Rounded Pill Composer with Morphing Send Button
+            // Bottom Rounded Pill Composer with Dual-SIM Selector & Morphing Send Button
             ChatComposerBar(
                 text = draftText,
                 onTextChange = onDraftChange,
@@ -518,6 +799,11 @@ fun FullScreenConversationView(
                 canSend = draftText.isNotBlank() && !isSending,
                 onSendClick = onSendClick,
                 onAttachClick = { showQuickAttach = !showQuickAttach },
+                availableSims = availableSims,
+                selectedSimSubscriptionId = selectedSimSubscriptionId,
+                onSelectSim = onSelectSim,
+                showEnableDualSimPrompt = showEnableDualSimPrompt,
+                onRequestPhoneStatePermission = onRequestPhoneStatePermission,
                 inputTestTag = "chat_message_input",
                 sendTestTag = "chat_send_button"
             )
@@ -527,18 +813,9 @@ fun FullScreenConversationView(
 
 @Composable
 private fun DateSeparatorPill(
-    timestamp: Long,
+    label: String,
     modifier: Modifier = Modifier
 ) {
-    val display = LocalDisplaySettings.current
-    val label = remember(timestamp, display) {
-        PersianFormatters.formatDateSeparator(
-            timestamp = timestamp,
-            isRtl = display.isRtl,
-            useJalali = display.useJalaliCalendar,
-            usePersianDigits = display.usePersianDigits
-        )
-    }
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
@@ -563,7 +840,7 @@ private fun DateSeparatorPill(
 private fun ChatMessageBubble(
     msg: ClassifiedSmsEntity,
     isLastInGroup: Boolean,
-    showTimestamp: Boolean,
+    clockTime: String,
     deliveryStatus: DeliveryStatus,
     animateEntrance: Boolean,
     onClick: () -> Unit,
@@ -595,12 +872,24 @@ private fun ChatMessageBubble(
         }
     }
 
-    val detectedEntities = remember(msg.id, msg.body, display.isRtl, display.usePersianDigits) {
-        if (isOutgoing) emptyList() else PersianFormatters.extractMessageEntities(
-            sms = msg,
-            isRtl = display.isRtl,
-            usePersianDigits = display.usePersianDigits
-        )
+    // Offload regex entity extraction off the main UI thread so scrolling stays jank-free
+    val detectedEntities by produceState<List<DetectedMessageEntity>>(
+        initialValue = emptyList(),
+        key1 = msg.id,
+        key2 = msg.body,
+        key3 = display.isRtl to display.usePersianDigits
+    ) {
+        value = if (isOutgoing) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                PersianFormatters.extractMessageEntities(
+                    sms = msg,
+                    isRtl = display.isRtl,
+                    usePersianDigits = display.usePersianDigits
+                )
+            }
+        }
     }
 
     // Tail (6dp corner) ONLY on the last bubble of a consecutive group!
@@ -652,7 +941,7 @@ private fun ChatMessageBubble(
                 ) {
                     Text(
                         text = msg.body,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                         color = if (isOutgoing) {
                             PayamYarTokens.Colors.SentBubbleText
                         } else {
@@ -660,17 +949,14 @@ private fun ChatMessageBubble(
                         }
                     )
 
-                    if (showTimestamp) {
+                    if (isLastInGroup && clockTime.isNotEmpty()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.align(Alignment.End)
                         ) {
                             Text(
-                                text = PersianFormatters.formatClockTime(
-                                    msg.timestamp,
-                                    display.usePersianDigits
-                                ),
+                                text = clockTime,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isOutgoing) {
                                     Color.White.copy(alpha = 0.78f)
@@ -704,7 +990,11 @@ private fun ChatMessageBubble(
                                     MessageEntityType.OTP -> {
                                         PersianFormatters.copyToClipboard(context, "OTP", entity.value)
                                         onCopiedFeedback(
-                                            if (display.isRtl) "کپی شد: ${entity.value}" else "Copied ${entity.value}"
+                                            if (display.isRtl) {
+                                                "کپی شد: ${PersianFormatters.isolateLtr(entity.value)}"
+                                            } else {
+                                                "Copied ${entity.value}"
+                                            }
                                         )
                                     }
                                     MessageEntityType.AMOUNT -> {
@@ -869,7 +1159,7 @@ private fun FailedOutgoingBubble(
             ) {
                 Text(
                     text = body,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                     color = TextPrimary
                 )
                 Row(
@@ -933,11 +1223,25 @@ internal fun ChatComposerBar(
     inputTestTag: String,
     sendTestTag: String,
     modifier: Modifier = Modifier,
-    onAttachClick: (() -> Unit)? = null
+    onAttachClick: (() -> Unit)? = null,
+    availableSims: List<SimSlotInfo> = emptyList(),
+    selectedSimSubscriptionId: Int? = null,
+    onSelectSim: (Int) -> Unit = {},
+    showEnableDualSimPrompt: Boolean = false,
+    onRequestPhoneStatePermission: () -> Unit = {}
 ) {
     val display = LocalDisplaySettings.current
-    val smsPartHint = smsPartSummaryEn(text)
+    val isRtl = display.isRtl
+    val smsPartHint = remember(text, isRtl) { smsPartSummaryEn(text, isRtl) }
     val hasText = text.isNotBlank()
+    var showSimMenu by remember { mutableStateOf(false) }
+
+    val activeSim = remember(availableSims, selectedSimSubscriptionId) {
+        availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId }
+            ?: availableSims.firstOrNull { it.isDefaultSms }
+            ?: availableSims.firstOrNull()
+    }
+    val showSimStrip = availableSims.size >= 2 || (availableSims.isEmpty() && showEnableDualSimPrompt)
 
     val sendBg by animateColorAsState(
         targetValue = if (canSend) {
@@ -958,16 +1262,155 @@ internal fun ChatComposerBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
                 .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (smsPartHint != null) {
-                Text(
-                    text = PersianFormatters.formatDigits(smsPartHint, display.usePersianDigits),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+            if (showSimStrip || smsPartHint != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (availableSims.size >= 2 && activeSim != null) {
+                        Box {
+                            val simAccent = if (activeSim.slotIndex == 0) {
+                                PayamYarTokens.Colors.AccentBlueBright
+                            } else {
+                                BankDepositEmerald
+                            }
+                            Surface(
+                                onClick = { showSimMenu = true },
+                                shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                                color = simAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, simAccent.copy(alpha = 0.36f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("composer_sim_selector")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SimCard,
+                                        contentDescription = if (isRtl) "انتخاب سیم‌کارت" else "Select SIM",
+                                        tint = simAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = PersianFormatters.formatDigits(
+                                            activeSim.compactLabel(isRtl),
+                                            display.usePersianDigits
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showSimMenu,
+                                onDismissRequest = { showSimMenu = false },
+                                containerColor = PayamYarTokens.Colors.SurfaceElevated
+                            ) {
+                                availableSims.forEach { sim ->
+                                    val isCurrent = sim.subscriptionId == activeSim.subscriptionId
+                                    val tint = if (sim.slotIndex == 0) {
+                                        PayamYarTokens.Colors.AccentBlueBright
+                                    } else {
+                                        BankDepositEmerald
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = PersianFormatters.formatDigits(
+                                                    sim.compactLabel(isRtl),
+                                                    display.usePersianDigits
+                                                ),
+                                                color = TextPrimary,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SimCard,
+                                                contentDescription = null,
+                                                tint = tint
+                                            )
+                                        },
+                                        trailingIcon = if (isCurrent) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = SelectionGreen,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            showSimMenu = false
+                                            onSelectSim(sim.subscriptionId)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else if (availableSims.isEmpty() && showEnableDualSimPrompt) {
+                        Surface(
+                            onClick = onRequestPhoneStatePermission,
+                            shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                            color = PayamYarTokens.Colors.SurfaceElevated,
+                            border = BorderStroke(1.dp, PayamYarTokens.Colors.HairlineBorder),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("composer_enable_sim_selector")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SimCard,
+                                    contentDescription = null,
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (isRtl) "انتخاب سیم‌کارت" else "Select SIM",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+
+                    if (smsPartHint != null) {
+                        Text(
+                            text = PersianFormatters.formatDigits(smsPartHint, display.usePersianDigits),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

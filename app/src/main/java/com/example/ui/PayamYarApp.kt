@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -72,8 +73,10 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,7 +110,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.SmsCategory
+import com.example.sms.ActiveThreadTracker
 import com.example.sms.DefaultSmsRoleHelper
+import com.example.sms.SmsAddressUtils
 import com.example.ui.components.MotionTokens
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.SmsDetailBottomSheet
@@ -166,9 +171,9 @@ fun PayamYarApp(viewModel: SmsViewModel) {
     var displaySettings by remember {
         mutableStateOf(
             DisplaySettings(
-                isRtl = uiPrefs.getBoolean(KEY_RTL, false),
-                usePersianDigits = uiPrefs.getBoolean(KEY_PERSIAN_DIGITS, false),
-                useJalaliCalendar = uiPrefs.getBoolean(KEY_JALALI, false),
+                isRtl = uiPrefs.getBoolean(KEY_RTL, true),
+                usePersianDigits = uiPrefs.getBoolean(KEY_PERSIAN_DIGITS, true),
+                useJalaliCalendar = uiPrefs.getBoolean(KEY_JALALI, true),
                 reduceMotion = uiPrefs.getBoolean(KEY_REDUCE_MOTION, false)
             )
         )
@@ -183,6 +188,7 @@ fun PayamYarApp(viewModel: SmsViewModel) {
         mutableStateOf(uiPrefs.getStringSet(KEY_MUTED_SENDERS, emptySet())?.toSet() ?: emptySet())
     }
     var selectedSenders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeletedSenders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var activeSmartFilter by remember { mutableStateOf(InboxSmartFilter.ALL) }
     var lastFailedDraftBySender by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
@@ -216,10 +222,12 @@ fun PayamYarApp(viewModel: SmsViewModel) {
             archivedSenders = archivedSenders,
             mutedSenders = mutedSenders,
             selectedSenders = selectedSenders,
+            pendingDeletedSenders = pendingDeletedSenders,
             activeSmartFilter = activeSmartFilter,
             lastFailedDraftBySender = lastFailedDraftBySender,
             onUpdateSenderSets = saveSenderSets,
             onUpdateSelectedSenders = { selectedSenders = it },
+            onMutatePendingDeletedSenders = { transform -> pendingDeletedSenders = transform(pendingDeletedSenders) },
             onSelectSmartFilter = { activeSmartFilter = it },
             onUpdateFailedDraft = { sender, body ->
                 lastFailedDraftBySender = if (body == null) {
@@ -242,10 +250,12 @@ private fun PayamYarAppContent(
     archivedSenders: Set<String>,
     mutedSenders: Set<String>,
     selectedSenders: Set<String>,
+    pendingDeletedSenders: Set<String>,
     activeSmartFilter: InboxSmartFilter,
     lastFailedDraftBySender: Map<String, String>,
     onUpdateSenderSets: (Set<String>, Set<String>, Set<String>) -> Unit,
     onUpdateSelectedSenders: (Set<String>) -> Unit,
+    onMutatePendingDeletedSenders: ((Set<String>) -> Set<String>) -> Unit,
     onSelectSmartFilter: (InboxSmartFilter) -> Unit,
     onUpdateFailedDraft: (String, String?) -> Unit
 ) {
@@ -263,20 +273,51 @@ private fun PayamYarAppContent(
         { message ->
             scope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(message)
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    duration = SnackbarDuration.Short
+                )
             }
         }
     }
 
-    // Refresh permissions, default SMS role & inbox whenever returning to the app
-    DisposableEffect(lifecycleOwner) {
+    val showUndoSnackbar: (String, () -> Unit, () -> Unit) -> Unit = { message, onUndo, onCommit ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (isRtl) "بازگردانی" else "Undo",
+                withDismissAction = false,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onUndo()
+            } else {
+                onCommit()
+            }
+        }
+    }
+
+    // Refresh permissions, default SMS role & inbox whenever returning to the app,
+    // and sync ActiveThreadTracker so backgrounded chats still deliver notifications.
+    DisposableEffect(lifecycleOwner, uiState.selectedThreadSender) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshSystemStatus()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    ActiveThreadTracker.setActiveThread(uiState.selectedThreadSender)
+                    viewModel.refreshSystemStatus()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    ActiveThreadTracker.setActiveThread(null)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ActiveThreadTracker.setActiveThread(null)
+        }
     }
 
     LaunchedEffect(uiState.statusToast) {
@@ -284,7 +325,8 @@ private fun PayamYarAppContent(
         if (!msg.isNullOrBlank()) {
             // Track failed sends for the in-chat retry bubble
             val activeAddr = uiState.selectedThreadSender
-            if (activeAddr != null && msg.contains("Failed", ignoreCase = true) && uiState.selectedThreadDraftText.isNotBlank()) {
+            val isFailureToast = msg.contains("Failed", ignoreCase = true) || msg.contains("ناموفق")
+            if (activeAddr != null && isFailureToast && uiState.selectedThreadDraftText.isNotBlank()) {
                 onUpdateFailedDraft(activeAddr, uiState.selectedThreadDraftText)
             }
             showToast(msg)
@@ -305,9 +347,18 @@ private fun PayamYarAppContent(
         if (granted) {
             pendingSendAction?.invoke()
         } else {
-            showToast("Send SMS permission is required to send messages directly")
+            showToast(
+                if (isRtl) "برای ارسال مستقیم پیامک، مجوز ارسال پیامک لازم است"
+                else "Send SMS permission is required to send messages directly"
+            )
         }
         pendingSendAction = null
+    }
+
+    val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.onPermissionsResult()
     }
 
     val defaultSmsLauncher = rememberLauncherForActivityResult(
@@ -322,6 +373,7 @@ private fun PayamYarAppContent(
             add(Manifest.permission.RECEIVE_SMS)
             add(Manifest.permission.SEND_SMS)
             add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.READ_PHONE_STATE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -329,15 +381,22 @@ private fun PayamYarAppContent(
         permissionsLauncher.launch(perms.toTypedArray())
     }
 
+    val requestPhoneStatePermission: () -> Unit = {
+        phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+    }
+
     val requestDefaultSmsApp: () -> Unit = {
         val intent = DefaultSmsRoleHelper.createSetDefaultSmsIntent(context)
+        val fallbackHint = if (isRtl) {
+            "از تنظیمات گوشی > برنامه‌های پیش‌فرض، پیام‌یار را انتخاب کنید"
+        } else {
+            "Open Phone Settings > Default Apps and select PayamYar"
+        }
         if (intent != null) {
             runCatching { defaultSmsLauncher.launch(intent) }
-                .onFailure {
-                    showToast("Open Phone Settings > Default Apps and select PayamYar")
-                }
+                .onFailure { showToast(fallbackHint) }
         } else {
-            showToast("Open Phone Settings > Default Apps and select PayamYar")
+            showToast(fallbackHint)
         }
     }
 
@@ -350,11 +409,26 @@ private fun PayamYarAppContent(
         }
     }
 
+    val canonicalSenderKey: (String) -> String = { addr ->
+        SmsAddressUtils.canonicalThreadKey(addr).ifBlank { addr.trim() }
+    }
+
+    val isSenderInSet: (String, Set<String>) -> Boolean = { addr, set ->
+        val key = canonicalSenderKey(addr)
+        key in set || addr in set
+    }
+
     val togglePinSingle: (String) -> Unit = { sender ->
-        val nextPinned = if (sender in pinnedSenders) pinnedSenders - sender else pinnedSenders + sender
+        val key = canonicalSenderKey(sender)
+        val currentlyPinned = isSenderInSet(sender, pinnedSenders)
+        val nextPinned = if (currentlyPinned) {
+            pinnedSenders - sender - key
+        } else {
+            pinnedSenders + key
+        }
         onUpdateSenderSets(nextPinned, archivedSenders, mutedSenders)
         showToast(
-            if (sender in nextPinned) {
+            if (!currentlyPinned) {
                 if (isRtl) "گفتگو سنجاق شد" else "Conversation pinned"
             } else {
                 if (isRtl) "سنجاق برداشته شد" else "Conversation unpinned"
@@ -363,22 +437,38 @@ private fun PayamYarAppContent(
     }
 
     val toggleArchiveSingle: (String) -> Unit = { sender ->
-        val nextArchived = if (sender in archivedSenders) archivedSenders - sender else archivedSenders + sender
+        val key = canonicalSenderKey(sender)
+        val prevArchived = archivedSenders
+        val currentlyArchived = isSenderInSet(sender, prevArchived)
+        val nextArchived = if (currentlyArchived) {
+            prevArchived - sender - key
+        } else {
+            prevArchived + key
+        }
         onUpdateSenderSets(pinnedSenders, nextArchived, mutedSenders)
-        showToast(
-            if (sender in nextArchived) {
-                if (isRtl) "بایگانی شد" else "Conversation archived"
-            } else {
-                if (isRtl) "از بایگانی خارج شد" else "Moved back to Inbox"
-            }
+        val message = if (!currentlyArchived) {
+            if (isRtl) "گفتگو بایگانی شد" else "Conversation archived"
+        } else {
+            if (isRtl) "از بایگانی خارج شد" else "Moved back to Inbox"
+        }
+        showUndoSnackbar(
+            message,
+            { onUpdateSenderSets(pinnedSenders, prevArchived, mutedSenders) },
+            {}
         )
     }
 
     val toggleMuteSingle: (String) -> Unit = { sender ->
-        val nextMuted = if (sender in mutedSenders) mutedSenders - sender else mutedSenders + sender
+        val key = canonicalSenderKey(sender)
+        val currentlyMuted = isSenderInSet(sender, mutedSenders)
+        val nextMuted = if (currentlyMuted) {
+            mutedSenders - sender - key
+        } else {
+            mutedSenders + key
+        }
         onUpdateSenderSets(pinnedSenders, archivedSenders, nextMuted)
         showToast(
-            if (sender in nextMuted) {
+            if (!currentlyMuted) {
                 if (isRtl) "اعلان‌ها بی‌صدا شد" else "Conversation muted"
             } else {
                 if (isRtl) "اعلان‌ها فعال شد" else "Conversation unmuted"
@@ -386,14 +476,26 @@ private fun PayamYarAppContent(
         )
     }
 
-    val deleteThreadMessages: (ConversationThread) -> Unit = { thread ->
-        thread.messages.forEach { msg -> viewModel.deleteMessage(msg.id) }
-        onUpdateSenderSets(
-            pinnedSenders - thread.senderAddress,
-            archivedSenders - thread.senderAddress,
-            mutedSenders - thread.senderAddress
+    val deleteThreadWithUndo: (ConversationThread) -> Unit = { thread ->
+        val key = canonicalSenderKey(thread.senderAddress)
+        val messageIds = thread.messages.map { it.id }
+        val hiddenKeys = setOf(key, thread.senderAddress)
+        onMutatePendingDeletedSenders { it + hiddenKeys }
+        showUndoSnackbar(
+            if (isRtl) "گفتگو حذف شد" else "Conversation deleted",
+            {
+                onMutatePendingDeletedSenders { it - hiddenKeys }
+            },
+            {
+                viewModel.deleteMessagesByIds(messageIds, listOf(thread.senderAddress))
+                onUpdateSenderSets(
+                    pinnedSenders - hiddenKeys,
+                    archivedSenders - hiddenKeys,
+                    mutedSenders - hiddenKeys
+                )
+                onMutatePendingDeletedSenders { it - hiddenKeys }
+            }
         )
-        showToast(if (isRtl) "گفتگو حذف شد" else "Conversation deleted")
     }
 
     val unreadInboxCount = remember(uiState.inboxThreads) {
@@ -476,7 +578,12 @@ private fun PayamYarAppContent(
                                     viewModel.sendNewMessage(number, name, body)
                                 }
                             },
-                            onBack = viewModel::closeNewMessageScreen
+                            onBack = viewModel::closeNewMessageScreen,
+                            availableSims = uiState.availableSims,
+                            selectedSimSubscriptionId = uiState.selectedSimSubscriptionId,
+                            onSelectSim = viewModel::selectSimSubscription,
+                            showEnableDualSimPrompt = uiState.isMultiSimCapable && !uiState.hasPhoneStatePermission,
+                            onRequestPhoneStatePermission = requestPhoneStatePermission
                         )
                     }
 
@@ -505,8 +612,9 @@ private fun PayamYarAppContent(
                                     viewModel.changeSenderCategoryManual(thread.senderAddress, cat)
                                 },
                                 onCopiedFeedback = showToast,
-                                isPinned = thread.senderAddress in pinnedSenders || thread.latestMessage.isPinned,
-                                isMuted = thread.senderAddress in mutedSenders,
+                                isPinned = isSenderInSet(thread.senderAddress, pinnedSenders) || thread.latestMessage.isPinned,
+                                isMuted = isSenderInSet(thread.senderAddress, mutedSenders),
+                                isArchived = isSenderInSet(thread.senderAddress, archivedSenders),
                                 failedDraftBody = lastFailedDraftBySender[thread.senderAddress],
                                 onRetrySend = { retryBody ->
                                     onUpdateFailedDraft(thread.senderAddress, null)
@@ -520,6 +628,16 @@ private fun PayamYarAppContent(
                                 },
                                 onTogglePin = { togglePinSingle(thread.senderAddress) },
                                 onToggleMute = { toggleMuteSingle(thread.senderAddress) },
+                                onToggleArchive = {
+                                    toggleArchiveSingle(thread.senderAddress)
+                                    viewModel.closeThread()
+                                },
+                                onMarkUnread = { viewModel.markThreadUnread(thread.senderAddress) },
+                                availableSims = uiState.availableSims,
+                                selectedSimSubscriptionId = uiState.selectedSimSubscriptionId,
+                                onSelectSim = viewModel::selectSimSubscription,
+                                showEnableDualSimPrompt = uiState.isMultiSimCapable && !uiState.hasPhoneStatePermission,
+                                onRequestPhoneStatePermission = requestPhoneStatePermission,
                                 sharedTransitionScope = this@SharedTransitionLayout,
                                 animatedVisibilityScope = this@AnimatedContent
                             )
@@ -617,6 +735,8 @@ private fun PayamYarAppContent(
                                                             archivedSenders = archivedSenders,
                                                             mutedSenders = mutedSenders,
                                                             selectedSenders = selectedSenders,
+                                                            pendingDeletedSenders = pendingDeletedSenders,
+                                                            onSelectSearchCategory = viewModel::selectSearchCategoryFilter,
                                                             onToggleSelectSender = { addr ->
                                                                 onUpdateSelectedSenders(
                                                                     if (addr in selectedSenders) {
@@ -628,7 +748,7 @@ private fun PayamYarAppContent(
                                                             },
                                                             onTogglePinSender = togglePinSingle,
                                                             onToggleArchiveSender = toggleArchiveSingle,
-                                                            onDeleteSenderThread = deleteThreadMessages,
+                                                            onDeleteSenderThread = deleteThreadWithUndo,
                                                             onNewMessageClick = viewModel::openNewMessageScreen,
                                                             onSearchClick = { viewModel.toggleSearch(true) },
                                                             onSelectAllVisible = { visible ->
@@ -683,58 +803,110 @@ private fun PayamYarAppContent(
                                                     .navigationBarsPadding()
                                             ) {
                                                 if (isSelectionMode) {
-                                                    val allPinned = selectedSenders.all { it in pinnedSenders }
-                                                    val allMuted = selectedSenders.all { it in mutedSenders }
-                                                    val allArchived = selectedSenders.all { it in archivedSenders }
+                                                    val selectedThreads = selectedSenders.mapNotNull { key ->
+                                                        uiState.allThreadsBySender[key]
+                                                    }
+                                                    val anyUnread = selectedThreads.any { it.unreadCount > 0 }
+                                                    val allPinned = selectedSenders.all { isSenderInSet(it, pinnedSenders) }
+                                                    val allMuted = selectedSenders.all { isSenderInSet(it, mutedSenders) }
+                                                    val allArchived = selectedSenders.all { isSenderInSet(it, archivedSenders) }
                                                     SelectionActionBottomBar(
                                                         visible = true,
                                                         allPinned = allPinned,
                                                         allMuted = allMuted,
                                                         allArchived = allArchived,
-                                                        onPin = {
-                                                            val nextPinned = if (allPinned) {
-                                                                pinnedSenders - selectedSenders
+                                                        anyUnread = anyUnread,
+                                                        onToggleReadStatus = {
+                                                            val addresses = selectedThreads.map { it.senderAddress }.ifEmpty { selectedSenders.toList() }
+                                                            if (anyUnread) {
+                                                                viewModel.markThreadsRead(addresses)
+                                                                showToast(if (isRtl) "گفتگوها خوانده‌شده علامت‌گذاری شد" else "Marked selected as read")
                                                             } else {
-                                                                pinnedSenders + selectedSenders
+                                                                viewModel.markThreadsUnread(addresses)
+                                                                showToast(if (isRtl) "گفتگوها خوانده‌نشده علامت‌گذاری شد" else "Marked selected as unread")
+                                                            }
+                                                            onUpdateSelectedSenders(emptySet())
+                                                        },
+                                                        onPin = {
+                                                            val keys = selectedSenders.map(canonicalSenderKey).toSet()
+                                                            val nextPinned = if (allPinned) {
+                                                                pinnedSenders - selectedSenders - keys
+                                                            } else {
+                                                                pinnedSenders + keys
                                                             }
                                                             onUpdateSenderSets(nextPinned, archivedSenders, mutedSenders)
                                                             onUpdateSelectedSenders(emptySet())
-                                                            showToast(if (allPinned) "Unpinned selected" else "Pinned selected")
+                                                            showToast(
+                                                                if (isRtl) {
+                                                                    if (allPinned) "سنجاق گفتگوها برداشته شد" else "گفتگوها سنجاق شدند"
+                                                                } else {
+                                                                    if (allPinned) "Unpinned selected" else "Pinned selected"
+                                                                }
+                                                            )
                                                         },
                                                         onMute = {
+                                                            val keys = selectedSenders.map(canonicalSenderKey).toSet()
                                                             val nextMuted = if (allMuted) {
-                                                                mutedSenders - selectedSenders
+                                                                mutedSenders - selectedSenders - keys
                                                             } else {
-                                                                mutedSenders + selectedSenders
+                                                                mutedSenders + keys
                                                             }
                                                             onUpdateSenderSets(pinnedSenders, archivedSenders, nextMuted)
                                                             onUpdateSelectedSenders(emptySet())
-                                                            showToast(if (allMuted) "Unmuted selected" else "Muted selected")
+                                                            showToast(
+                                                                if (isRtl) {
+                                                                    if (allMuted) "اعلان گفتگوها فعال شد" else "گفتگوها بی‌صدا شدند"
+                                                                } else {
+                                                                    if (allMuted) "Unmuted selected" else "Muted selected"
+                                                                }
+                                                            )
                                                         },
                                                         onArchive = {
+                                                            val prevArchived = archivedSenders
+                                                            val keys = selectedSenders.map(canonicalSenderKey).toSet()
                                                             val nextArchived = if (allArchived) {
-                                                                archivedSenders - selectedSenders
+                                                                prevArchived - selectedSenders - keys
                                                             } else {
-                                                                archivedSenders + selectedSenders
+                                                                prevArchived + keys
                                                             }
                                                             onUpdateSenderSets(pinnedSenders, nextArchived, mutedSenders)
                                                             onUpdateSelectedSenders(emptySet())
-                                                            showToast(if (allArchived) "Restored selected" else "Archived selected")
+                                                            showUndoSnackbar(
+                                                                if (isRtl) {
+                                                                    if (allArchived) "گفتگوها بازیابی شدند" else "گفتگوها بایگانی شدند"
+                                                                } else {
+                                                                    if (allArchived) "Restored selected" else "Archived selected"
+                                                                },
+                                                                { onUpdateSenderSets(pinnedSenders, prevArchived, mutedSenders) },
+                                                                {}
+                                                            )
                                                         },
                                                         onDelete = {
                                                             val count = selectedSenders.size
-                                                            selectedSenders.forEach { addr ->
-                                                                uiState.allThreadsBySender[addr]?.messages?.forEach { m ->
-                                                                    viewModel.deleteMessage(m.id)
-                                                                }
-                                                            }
-                                                            onUpdateSenderSets(
-                                                                pinnedSenders - selectedSenders,
-                                                                archivedSenders - selectedSenders,
-                                                                mutedSenders - selectedSenders
-                                                            )
+                                                            val keysToDelete = selectedSenders.flatMap { addr ->
+                                                                val t = uiState.allThreadsBySender[addr]
+                                                                listOfNotNull(addr, canonicalSenderKey(addr), t?.senderAddress)
+                                                            }.toSet()
+                                                            val messageIdsToDelete = selectedThreads.flatMap { t -> t.messages.map { it.id } }
+                                                            val senderAddrsToClear = selectedThreads.map { it.senderAddress }
+                                                            onMutatePendingDeletedSenders { it + keysToDelete }
                                                             onUpdateSelectedSenders(emptySet())
-                                                            showToast("Deleted $count conversations")
+                                                            val countStr = PersianFormatters.formatIntFa(count, effectiveDisplay.usePersianDigits)
+                                                            showUndoSnackbar(
+                                                                if (isRtl) "$countStr گفتگو حذف شد" else "Deleted $count conversations",
+                                                                {
+                                                                    onMutatePendingDeletedSenders { it - keysToDelete }
+                                                                },
+                                                                {
+                                                                    viewModel.deleteMessagesByIds(messageIdsToDelete, senderAddrsToClear)
+                                                                    onUpdateSenderSets(
+                                                                        pinnedSenders - keysToDelete,
+                                                                        archivedSenders - keysToDelete,
+                                                                        mutedSenders - keysToDelete
+                                                                    )
+                                                                    onMutatePendingDeletedSenders { it - keysToDelete }
+                                                                }
+                                                            )
                                                         }
                                                     )
                                                 } else {
@@ -755,18 +927,20 @@ private fun PayamYarAppContent(
             }
         }
 
-        // Global Floating Toast / Snackbar
+        // Global Floating Toast / Undo Snackbar
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(bottom = 92.dp, start = 16.dp, end = 16.dp)
         ) { data ->
             Snackbar(
                 snackbarData = data,
                 containerColor = PayamYarTokens.Colors.SurfaceElevated,
                 contentColor = TextPrimary,
+                actionColor = PayamYarTokens.Colors.AccentBlueBright,
                 shape = RoundedCornerShape(PayamYarTokens.Radii.Pill)
             )
         }
@@ -977,7 +1151,7 @@ private fun ShowcaseTopHeader(
                         if (selectedTab != AppTab.INBOX) {
                             CircularIconButton(
                                 icon = Icons.Rounded.Search,
-                                contentDescription = "Search messages",
+                                contentDescription = if (isRtl) "جستجوی پیام‌ها" else "Search messages",
                                 onClick = onOpenSearch,
                                 testTagName = "topbar_search_button"
                             )
@@ -1006,7 +1180,7 @@ private fun ShowcaseTopHeader(
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Sync messages",
+                                        contentDescription = if (isRtl) "همگام‌سازی پیام‌ها" else "Sync messages",
                                         tint = TextSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1184,7 +1358,7 @@ private fun FloatingShowcaseBottomBar(
                                     ) {
                                         Icon(
                                             imageVector = if (selected) filledIcon else outlinedIcon,
-                                            contentDescription = tab.labelFa,
+                                            contentDescription = tab.displayLabel(display.isRtl),
                                             tint = iconColor,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -1192,7 +1366,7 @@ private fun FloatingShowcaseBottomBar(
                                 } else {
                                     Icon(
                                         imageVector = if (selected) filledIcon else outlinedIcon,
-                                        contentDescription = tab.labelFa,
+                                        contentDescription = tab.displayLabel(display.isRtl),
                                         tint = iconColor,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -1219,6 +1393,7 @@ private fun PayamYarNavigationRail(
     unreadInboxCount: Int,
     onSelectTab: (AppTab) -> Unit
 ) {
+    val display = LocalDisplaySettings.current
     NavigationRail(
         containerColor = PayamYarTokens.Colors.SurfaceCard,
         modifier = Modifier.fillMaxHeight()
@@ -1234,6 +1409,7 @@ private fun PayamYarNavigationRail(
                 val selected = selectedTab == tab
                 val (filledIcon, outlinedIcon) = tabIcons(tab)
                 val accent = tabAccent(tab)
+                val tabLabel = tab.displayLabel(display.isRtl)
                 NavigationRailItem(
                     selected = selected,
                     onClick = { onSelectTab(tab) },
@@ -1244,19 +1420,19 @@ private fun PayamYarNavigationRail(
                             ) {
                                 Icon(
                                     imageVector = if (selected) filledIcon else outlinedIcon,
-                                    contentDescription = tab.labelFa
+                                    contentDescription = tabLabel
                                 )
                             }
                         } else {
                             Icon(
                                 imageVector = if (selected) filledIcon else outlinedIcon,
-                                contentDescription = tab.labelFa
+                                contentDescription = tabLabel
                             )
                         }
                     },
                     label = {
                         Text(
-                            text = tab.labelFa,
+                            text = tabLabel,
                             style = MaterialTheme.typography.labelSmall
                         )
                     },

@@ -87,8 +87,8 @@ object MotionTokens {
 
     const val MICRO_DURATION_MS = 150
     const val TRANSITION_DURATION_MS = 300
-    const val STAGGER_DELAY_MS = 35L
-    const val MAX_STAGGER_INDEX = 10
+    const val STAGGER_DELAY_MS = 30L
+    const val MAX_STAGGER_INDEX = 8
 
     fun <T> standardSpring(reduceMotion: Boolean): androidx.compose.animation.core.FiniteAnimationSpec<T> =
         if (reduceMotion) snap() else spring(
@@ -156,27 +156,34 @@ fun StaggeredEntrance(
     content: @Composable () -> Unit
 ) {
     val reduceMotion = LocalDisplaySettings.current.reduceMotion
+    // Skip Animatable & coroutine overhead completely for reduced motion or below-the-fold scrolled rows
+    if (reduceMotion || index >= MotionTokens.MAX_STAGGER_INDEX) {
+        Box(modifier = modifier) {
+            content()
+        }
+        return
+    }
+
     val density = LocalDensity.current
     val initialOffsetPx = remember(density) { with(density) { 12.dp.toPx() } }
 
-    var hasEntered by remember { mutableStateOf(reduceMotion) }
-    val alpha = remember { Animatable(if (reduceMotion) 1f else 0f) }
-    val translationY = remember { Animatable(if (reduceMotion) 0f else initialOffsetPx) }
+    var hasEntered by remember { mutableStateOf(false) }
+    val alpha = remember { Animatable(0f) }
+    val translationY = remember { Animatable(initialOffsetPx) }
 
     LaunchedEffect(Unit) {
-        if (reduceMotion || hasEntered) {
+        if (hasEntered) {
             alpha.snapTo(1f)
             translationY.snapTo(0f)
             return@LaunchedEffect
         }
-        val cappedIndex = index.coerceAtMost(MotionTokens.MAX_STAGGER_INDEX)
-        if (cappedIndex > 0) {
-            delay(cappedIndex * MotionTokens.STAGGER_DELAY_MS)
+        if (index > 0) {
+            delay(index * MotionTokens.STAGGER_DELAY_MS)
         }
         launch {
             alpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
             )
         }
         launch {

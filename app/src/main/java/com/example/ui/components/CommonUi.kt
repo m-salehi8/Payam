@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,7 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -143,6 +149,63 @@ fun HairlineCard(
 }
 
 /**
+ * Virtualization-friendly grouped card row container for LazyColumn items.
+ * Renders pixel-identical rounded outer edges & seamless hairline side borders
+ * without putting all list rows inside a single non-virtualized LazyColumn item.
+ */
+@Composable
+fun GroupedListRowContainer(
+    isFirst: Boolean,
+    isLast: Boolean,
+    modifier: Modifier = Modifier,
+    shapeRadius: Dp = PayamYarTokens.Radii.Card,
+    containerColor: Color = PayamYarTokens.Colors.SurfaceCard,
+    borderColor: Color = PayamYarTokens.Colors.HairlineBorder,
+    dividerStartPadding: Dp = 70.dp,
+    dividerEndPadding: Dp = 14.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val topRadius = if (isFirst) shapeRadius else 0.dp
+    val bottomRadius = if (isLast) shapeRadius else 0.dp
+    val shape = RoundedCornerShape(
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomStart = bottomRadius,
+        bottomEnd = bottomRadius
+    )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(containerColor)
+            .drawWithContent {
+                drawContent()
+                val strokePx = 1.dp.toPx()
+                val half = strokePx / 2f
+                val radiusPx = shapeRadius.toPx()
+                val rectTop = if (isFirst) half else -radiusPx
+                val rectBottom = if (isLast) size.height - half else size.height + radiusPx
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(half, rectTop),
+                    size = Size(size.width - strokePx, (rectBottom - rectTop).coerceAtLeast(0f)),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = strokePx)
+                )
+            }
+    ) {
+        content()
+        if (!isLast) {
+            HorizontalDivider(
+                color = PayamYarTokens.Colors.HairlineDivider,
+                thickness = 0.7.dp,
+                modifier = Modifier.padding(start = dividerStartPadding, end = dividerEndPadding)
+            )
+        }
+    }
+}
+
+/**
  * Small uppercase muted section header with generous letter spacing ("PINNED", "RECENT", "ALL").
  */
 @Composable
@@ -229,10 +292,11 @@ fun AnimatedSelectionCheck(
 
 @Composable
 fun SourcePill(source: ClassificationSource, modifier: Modifier = Modifier) {
+    val isRtl = LocalDisplaySettings.current.isRtl
     val (label, tint, bg) = when (source) {
-        ClassificationSource.GEMINI -> Triple("AI", BrandPrimary, BrandPrimaryContainer)
-        ClassificationSource.MANUAL -> Triple("Manual", DiscountAmber, DiscountAmberContainer)
-        ClassificationSource.LOCAL -> Triple("Local", TextSecondary, ObsidianSurfaceElevated)
+        ClassificationSource.GEMINI -> Triple(if (isRtl) "هوش مصنوعی" else "AI", BrandPrimary, BrandPrimaryContainer)
+        ClassificationSource.MANUAL -> Triple(if (isRtl) "دستی" else "Manual", DiscountAmber, DiscountAmberContainer)
+        ClassificationSource.LOCAL -> Triple(if (isRtl) "آفلاین" else "Local", TextSecondary, ObsidianSurfaceElevated)
     }
     Row(
         modifier = modifier
@@ -324,7 +388,13 @@ fun QuickCopyButton(
             PersianFormatters.copyToClipboard(context, copyLabel, textToCopy)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             copied = true
-            onCopiedFeedback(if (display.isRtl) "کپی شد: $textToCopy" else "Copied \"$textToCopy\"")
+            onCopiedFeedback(
+                if (display.isRtl) {
+                    "کپی شد: ${PersianFormatters.isolateLtr(textToCopy)}"
+                } else {
+                    "Copied \"$textToCopy\""
+                }
+            )
         },
         interactionSource = interactionSource,
         shape = RoundedCornerShape(12.dp),

@@ -12,15 +12,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -58,7 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.sms.DeviceContact
+import com.example.sms.SimSlotInfo
 import com.example.ui.components.AmbientAuroraOrb
+import com.example.ui.components.GroupedListRowContainer
 import com.example.ui.components.HairlineCard
 import com.example.ui.components.SectionLabelHeader
 import com.example.ui.components.pressScale
@@ -69,6 +74,7 @@ import com.example.ui.theme.PersonalSky
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.util.PersianFormatters
 
 @Composable
 fun NewMessageScreen(
@@ -82,7 +88,12 @@ fun NewMessageScreen(
     onRequestContactsPermission: () -> Unit,
     onSendClick: (recipientNumber: String, recipientName: String, body: String) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    availableSims: List<SimSlotInfo> = emptyList(),
+    selectedSimSubscriptionId: Int? = null,
+    onSelectSim: (Int) -> Unit = {},
+    showEnableDualSimPrompt: Boolean = false,
+    onRequestPhoneStatePermission: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val display = LocalDisplaySettings.current
@@ -91,13 +102,17 @@ fun NewMessageScreen(
     var selectedContact by remember { mutableStateOf<DeviceContact?>(null) }
 
     val filteredContacts = remember(contacts, recipientInput) {
-        val q = recipientInput.trim()
+        val q = PersianFormatters.normalizeForSearch(recipientInput.trim())
         if (q.isBlank()) {
             contacts.take(40)
         } else {
+            val compactQ = q.replace(" ", "").replace("-", "")
             contacts.filter {
-                it.name.contains(q, ignoreCase = true) ||
-                    it.phoneNumber.replace(" ", "").contains(q.replace(" ", ""), ignoreCase = true)
+                PersianFormatters.normalizeForSearch(it.name).contains(q) ||
+                    PersianFormatters.normalizeForSearch(it.phoneNumber)
+                        .replace(" ", "")
+                        .replace("-", "")
+                        .contains(compactQ)
             }.take(40)
         }
     }
@@ -114,16 +129,14 @@ fun NewMessageScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))
         ) {
-            // Top Header
+            // Top Header extending cleanly behind status bar
             Surface(
                 color = PayamYarTokens.Colors.SurfaceCard.copy(alpha = 0.90f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
+                Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -254,24 +267,27 @@ fun NewMessageScreen(
                 }
             }
 
-            // Contacts Picker List
+            // Contacts Picker List (virtualized LazyColumn)
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 if (selectedContact == null) {
                     if (!hasContactsPermission) {
-                        item(key = "contacts_perm_hint") {
+                        item(key = "contacts_perm_hint", contentType = "banner") {
                             HairlineCard {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Text(
-                                        text = "Grant Contacts permission to pick recipients quickly, or type any phone number above.",
+                                        text = if (isRtl) {
+                                            "برای انتخاب سریع مخاطب، دسترسی مخاطبین را فعال کنید یا شماره را بالا وارد نمایید."
+                                        } else {
+                                            "Grant Contacts permission to pick recipients quickly, or type any phone number above."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -291,33 +307,39 @@ fun NewMessageScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.size(8.dp))
-                                        Text("Allow Contacts Access", color = PayamYarTokens.Colors.AccentBlueBright)
+                                        Text(
+                                            text = if (isRtl) "اعطای دسترسی مخاطبین" else "Allow Contacts Access",
+                                            color = PayamYarTokens.Colors.AccentBlueBright
+                                        )
                                     }
                                 }
                             }
                         }
                     } else if (filteredContacts.isNotEmpty()) {
-                        item(key = "contacts_header") {
-                            SectionLabelHeader(title = if (isRtl) "مخاطبین" else "CONTACTS")
+                        item(key = "contacts_header", contentType = "section_header") {
+                            SectionLabelHeader(
+                                title = if (isRtl) "مخاطبین" else "CONTACTS",
+                                modifier = Modifier.padding(bottom = 10.dp)
+                            )
                         }
-                        item(key = "contacts_card") {
-                            HairlineCard {
-                                filteredContacts.forEachIndexed { idx, contact ->
-                                    ContactPickerRow(
-                                        contact = contact,
-                                        onClick = {
-                                            selectedContact = contact
-                                            onRecipientChange(contact.phoneNumber)
-                                        }
-                                    )
-                                    if (idx < filteredContacts.lastIndex) {
-                                        HorizontalDivider(
-                                            color = PayamYarTokens.Colors.HairlineDivider,
-                                            thickness = 0.7.dp,
-                                            modifier = Modifier.padding(start = 68.dp, end = 14.dp)
-                                        )
+                        itemsIndexed(
+                            items = filteredContacts,
+                            key = { _, contact -> "contact_${contact.phoneNumber}_${contact.name}" },
+                            contentType = { _, _ -> "contact_row" }
+                        ) { idx, contact ->
+                            GroupedListRowContainer(
+                                isFirst = idx == 0,
+                                isLast = idx == filteredContacts.lastIndex,
+                                dividerStartPadding = 68.dp,
+                                dividerEndPadding = 14.dp
+                            ) {
+                                ContactPickerRow(
+                                    contact = contact,
+                                    onClick = {
+                                        selectedContact = contact
+                                        onRecipientChange(contact.phoneNumber)
                                     }
-                                }
+                                )
                             }
                         }
                     } else if (recipientInput.isNotBlank() && hasValidRecipient) {
@@ -390,13 +412,18 @@ fun NewMessageScreen(
                 item { Spacer(modifier = Modifier.height(12.dp)) }
             }
 
-            // Bottom Morphing Composer Bar
+            // Bottom Morphing Composer Bar with Dual-SIM Selector
             ChatComposerBar(
                 text = bodyText,
                 onTextChange = onBodyChange,
                 isSending = isSending,
                 canSend = hasValidRecipient && bodyText.isNotBlank() && !isSending,
                 onSendClick = { onSendClick(effectiveNumber, effectiveName, bodyText) },
+                availableSims = availableSims,
+                selectedSimSubscriptionId = selectedSimSubscriptionId,
+                onSelectSim = onSelectSim,
+                showEnableDualSimPrompt = showEnableDualSimPrompt,
+                onRequestPhoneStatePermission = onRequestPhoneStatePermission,
                 inputTestTag = "new_msg_body_input",
                 sendTestTag = "new_msg_send_button"
             )
@@ -410,7 +437,7 @@ private fun ContactPickerRow(
     onClick: () -> Unit
 ) {
     val accent = senderAvatarColor(contact.phoneNumber)
-    val initial = contact.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val initials = remember(contact.name) { PersianFormatters.extractAvatarInitials(contact.name) }
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
@@ -429,12 +456,22 @@ private fun ContactPickerRow(
                 .border(1.dp, accent.copy(alpha = 0.32f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = initial,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = accent
-            )
+            if (initials.isNotEmpty()) {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                    maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(

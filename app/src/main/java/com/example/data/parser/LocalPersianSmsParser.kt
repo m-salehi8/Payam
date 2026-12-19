@@ -7,8 +7,59 @@ import com.example.data.model.TransactionType
 
 object LocalPersianSmsParser {
 
+    private const val MAX_REGEX_SCAN_CHARS = 2_000
+
     private val PERSIAN_DIGITS = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
     private val ARABIC_DIGITS = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+
+    // Pre-compiled Regex constants to avoid reallocating Patterns on every SMS during sync/delivery
+    private val REGEX_SIGNED_MONEY_LINE = Regex("(?m)^[+-]\\s*[0-9]{1,3}(?:[,٬][0-9]{3})+")
+    private val REGEX_PLUS_MONEY_LINE = Regex("(?m)^\\+\\s*[0-9]{1,3}(?:[,٬][0-9]{3})+")
+    private val REGEX_MINUS_MONEY_LINE = Regex("(?m)^-\\s*[0-9]{1,3}(?:[,٬][0-9]{3})+")
+    private val REGEX_USSD = Regex("\\*[0-9*]+#")
+
+    private val REGEX_OTP_LABELED = Regex(
+        "(?:کد(?:\\s+تایید|\\s+تأیید|\\s+ورود|\\s+امنیتی|\\s+فعالسازی|\\s+فعال‌سازی|\\s+احراز)?|رمز(?:\\s+پویا|\\s+دوم|\\s+یکبار\\s*مصرف)?|code|otp|pin)\\s*[:：\\-]?\\s*([0-9]{4,8})",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_OTP_G_PREFIX = Regex("G-([0-9]{4,8})")
+    private val REGEX_OTP_STANDALONE = Regex("(?<!\\d)([0-9]{4,7})(?!\\d)")
+
+    private val REGEX_PROMO_LABELED = Regex(
+        "(?:کد\\s*تخفیف|کد\\s*هدیه|کوپن|بن\\s*تخفیف|کد\\s*اعتبار|کد|code|promo|voucher)\\s*[:：\\-]?\\s*([A-Za-z0-9_\\-]{3,22})",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_PROMO_TOKEN = Regex("\\b([A-Za-z]{2,12}[0-9]{1,6}|[A-Za-z]{4,14})\\b")
+    private val PROMO_IGNORED_LABELED = setOf("http", "https", "www", "11", "0", "1")
+    private val PROMO_IGNORED_TOKENS = setOf(
+        "http", "https", "www", "com", "ir", "sms", "off", "app", "link",
+        "code", "promo", "snapp", "tapsi", "digikala", "snappfood", "okala"
+    )
+
+    private val REGEX_DISCOUNT_PERCENT = Regex("(\\d{1,2})\\s*(?:%|٪|درصد)")
+    private val REGEX_DISCOUNT_TOMAN = Regex("(\\d{1,3}(?:[,٬]\\d{3})*|\\d+)\\s*(هزار\\s*تومان|تومان|ریال)")
+
+    private val REGEX_EXPIRY_PATTERNS = listOf(
+        Regex("(تا\\s+پایان\\s+[^،.\\n]{2,22})"),
+        Regex("(تا\\s+تاریخ\\s+[^،.\\n]{2,20})"),
+        Regex("(تا\\s+امشب|تا\\s+فردا|فقط\\s+امروز|تا\\s+\\d+\\s+ساعت)"),
+        Regex("(اعتبار\\s*[:：]?\\s*[^،.\\n]{2,22})")
+    )
+
+    private val REGEX_AMOUNT_LABELED = Regex("(?:مبلغ|برداشت|واریز|خرید|انتقال|پرداخت)\\s*[:：\\-+\\s]*([0-9][0-9,٬.]{2,16})")
+    private val REGEX_AMOUNT_SIGNED = Regex("(?m)^[+-]\\s*([0-9]{1,3}(?:[,٬][0-9]{3})+)")
+    private val REGEX_AMOUNT_FALLBACK = Regex("([0-9]{1,3}(?:[,٬][0-9]{3})+)\\s*(?:ریال|ريال|تومان)?")
+    private val REGEX_BALANCE = Regex("(?:مانده|موجودی)\\s*[:：]?\\s*([0-9][0-9,٬]{2,18})\\s*(ریال|ريال|تومان)?")
+    private val REGEX_CARD_STAR = Regex("\\*{2,}(\\d{4})")
+    private val REGEX_CARD_LABELED = Regex("(?:کارت|حساب)\\s*[:：]?\\s*\\d*[-*]*(\\d{4})")
+    private val REGEX_TRACKING_LABELED = Regex(
+        "(?:کد\\s*تحویل|کد\\s*رهگیری|کد\\s*پیگیری|بارکد|شماره\\s*سفارش|tracking)\\s*[:：#\\-]?\\s*([A-Za-z0-9\\-]{4,26})",
+        RegexOption.IGNORE_CASE
+    )
+    private val REGEX_PERSONAL_MOBILE = Regex("^(\\+98|0098|0)9\\d{9}$")
+
+    private val WITHDRAWAL_SIGNALS = listOf("برداشت", "خرید", "پرداخت", "انتقال از", "کسر", "withdraw", "debit")
+    private val DEPOSIT_SIGNALS = listOf("واریز", "افزایش", "دریافت", "برگشت وجه", "deposit", "credit")
 
     private val KNOWN_BANKS = listOf(
         "بانک ملت" to "بانک ملت",
@@ -170,6 +221,29 @@ object LocalPersianSmsParser {
         return sb.toString()
     }
 
+    /**
+     * Normalizes Persian/Arabic digits to ASCII digits and standardizes common Arabic
+     * letter variants sent by Iranian SMS gateways (ي/ى -> ی, ك -> ک, ۀ -> ه).
+     */
+    fun normalizePersianText(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (c in input) {
+            when (c) {
+                in '۰'..'۹' -> sb.append(('0'.code + (c.code - '۰'.code)).toChar())
+                in '٠'..'٩' -> sb.append(('0'.code + (c.code - '٠'.code)).toChar())
+                '\u064A', '\u0649' -> sb.append('ی') // Arabic Yeh / Alef Maksura -> Persian Yeh
+                '\u0643' -> sb.append('ک')           // Arabic Kaf -> Persian Kaf
+                '\u06C0' -> sb.append('ه')           // Heh with Yeh above -> Heh
+                else -> sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Fast, deterministic, offline-first Persian SMS classifier.
+     * Guaranteed never to throw on malformed, empty, or unusually long SMS payloads.
+     */
     fun parse(
         id: Long,
         senderAddress: String,
@@ -177,9 +251,34 @@ object LocalPersianSmsParser {
         body: String,
         timestamp: Long
     ): ClassifiedSmsEntity {
-        val normalizedBody = normalizeDigits(body)
+        return runCatching {
+            parseInternal(id, senderAddress, senderName, body, timestamp)
+        }.getOrElse {
+            ClassifiedSmsEntity(
+                id = id,
+                senderAddress = senderAddress,
+                senderName = senderName,
+                body = body,
+                timestamp = timestamp,
+                category = SmsCategory.PERSONAL.name,
+                classificationSource = ClassificationSource.LOCAL.name,
+                confidence = 0.5f,
+                aiSummary = body.lineSequence().firstOrNull()?.take(60)
+            )
+        }
+    }
+
+    private fun parseInternal(
+        id: Long,
+        senderAddress: String,
+        senderName: String,
+        body: String,
+        timestamp: Long
+    ): ClassifiedSmsEntity {
+        val scanSource = if (body.length > MAX_REGEX_SCAN_CHARS) body.substring(0, MAX_REGEX_SCAN_CHARS) else body
+        val normalizedBody = normalizePersianText(scanSource)
         val lower = normalizedBody.lowercase()
-        val combinedLower = "${normalizeDigits(senderAddress).lowercase()} ${normalizeDigits(senderName).lowercase()} $lower"
+        val combinedLower = "${normalizePersianText(senderAddress).lowercase()} ${normalizePersianText(senderName).lowercase()} $lower"
 
         // 1. Check OTP first (high urgency, distinct pattern)
         val hasOtpKeyword = OTP_KEYWORDS.any { lower.contains(it) }
@@ -209,7 +308,7 @@ object LocalPersianSmsParser {
             (promoCode != null && (lower.contains("تخفیف") || lower.contains("هدیه") || lower.contains("off")))
         ) {
             val brand = detectBrand(combinedLower) ?: cleanSenderName(senderName, senderAddress)
-            val expiry = extractExpiry(body)
+            val expiry = extractExpiry(scanSource)
             return ClassifiedSmsEntity(
                 id = id,
                 senderAddress = senderAddress,
@@ -230,7 +329,7 @@ object LocalPersianSmsParser {
         // 3. Check Banking transactions
         val detectedBank = detectBank(combinedLower)
         val bankSignalCount = BANK_KEYWORDS.count { lower.contains(it) }
-        val hasSignedMoneyLine = Regex("(?m)^[+-]\\s*[0-9]{1,3}(?:[,٬][0-9]{3})+").containsMatchIn(normalizedBody)
+        val hasSignedMoneyLine = REGEX_SIGNED_MONEY_LINE.containsMatchIn(normalizedBody)
         val isBanking = (detectedBank != null && (bankSignalCount >= 1 || hasSignedMoneyLine)) ||
             bankSignalCount >= 2 ||
             (hasSignedMoneyLine && (lower.contains("مانده") || lower.contains("حساب") || lower.contains("ریال") || lower.contains("تومان")))
@@ -286,7 +385,7 @@ object LocalPersianSmsParser {
         val isAutomated = isAutomatedSender(senderAddress)
         val hasSpamKeyword = SPAM_KEYWORDS.any { lower.contains(it) }
         val hasUrlOrUssd = lower.contains("http://") || lower.contains("https://") ||
-            lower.contains("www.") || Regex("\\*[0-9*]+#").containsMatchIn(normalizedBody)
+            lower.contains("www.") || REGEX_USSD.containsMatchIn(normalizedBody)
         val hasPromoBuzzword = lower.contains("تخفیف") || lower.contains("فروش") ||
             lower.contains("خرید") || lower.contains("عضویت") || lower.contains("جایزه") ||
             lower.contains("رایگان") || lower.contains("بسته اینترنت")
@@ -322,44 +421,28 @@ object LocalPersianSmsParser {
     }
 
     private fun extractOtpCode(normalized: String): String? {
-        val labeled = Regex(
-            "(?:کد(?:\\s+تایید|\\s+تأیید|\\s+ورود|\\s+امنیتی|\\s+فعالسازی|\\s+فعال‌سازی|\\s+احراز)?|رمز(?:\\s+پویا|\\s+دوم|\\s+یکبار\\s*مصرف)?|code|otp|pin)\\s*[:：\\-]?\\s*([0-9]{4,8})",
-            RegexOption.IGNORE_CASE
-        )
-        labeled.find(normalized)?.groupValues?.getOrNull(1)?.let { return it }
+        REGEX_OTP_LABELED.find(normalized)?.groupValues?.getOrNull(1)?.let { return it }
 
-        val gPrefix = Regex("G-([0-9]{4,8})").find(normalized)
+        val gPrefix = REGEX_OTP_G_PREFIX.find(normalized)
         if (gPrefix != null) return gPrefix.groupValues[1]
 
-        val standalone = Regex("(?<!\\d)([0-9]{4,7})(?!\\d)")
-        return standalone.findAll(normalized)
+        return REGEX_OTP_STANDALONE.findAll(normalized)
             .map { it.groupValues[1] }
             .firstOrNull { !it.startsWith("140") && !it.startsWith("139") && !it.startsWith("202") }
     }
 
     private fun extractPromoCode(normalized: String, hasKeyword: Boolean): String? {
-        val labeled = Regex(
-            "(?:کد\\s*تخفیف|کد\\s*هدیه|کوپن|بن\\s*تخفیف|کد\\s*اعتبار|کد|code|promo|voucher)\\s*[:：\\-]?\\s*([A-Za-z0-9_\\-]{3,22})",
-            RegexOption.IGNORE_CASE
-        )
-        labeled.find(normalized)?.groupValues?.getOrNull(1)?.let { candidate ->
+        REGEX_PROMO_LABELED.find(normalized)?.groupValues?.getOrNull(1)?.let { candidate ->
             val low = candidate.lowercase()
-            if (low !in setOf("http", "https", "www", "11", "0", "1") &&
-                candidate.any { it.isLetter() }
-            ) {
+            if (low !in PROMO_IGNORED_LABELED && candidate.any { it.isLetter() }) {
                 return candidate.uppercase()
             }
         }
         if (hasKeyword) {
-            val tokenRegex = Regex("\\b([A-Za-z]{2,12}[0-9]{1,6}|[A-Za-z]{4,14})\\b")
-            val ignored = setOf(
-                "http", "https", "www", "com", "ir", "sms", "off", "app", "link",
-                "code", "promo", "snapp", "tapsi", "digikala", "snappfood", "okala"
-            )
-            tokenRegex.findAll(normalized)
+            REGEX_PROMO_TOKEN.findAll(normalized)
                 .map { it.groupValues[1] }
                 .firstOrNull { tok ->
-                    tok.lowercase() !in ignored &&
+                    tok.lowercase() !in PROMO_IGNORED_TOKENS &&
                         !normalized.contains("http://$tok", true) &&
                         !normalized.contains("https://$tok", true) &&
                         !normalized.contains("/$tok", true) &&
@@ -371,11 +454,11 @@ object LocalPersianSmsParser {
     }
 
     private fun extractDiscountValue(normalized: String): String? {
-        val percent = Regex("(\\d{1,2})\\s*(?:%|٪|درصد)").find(normalized)
+        val percent = REGEX_DISCOUNT_PERCENT.find(normalized)
         if (percent != null) {
             return "${percent.groupValues[1]}٪ تخفیف"
         }
-        val toman = Regex("(\\d{1,3}(?:[,٬]\\d{3})*|\\d+)\\s*(هزار\\s*تومان|تومان|ریال)").find(normalized)
+        val toman = REGEX_DISCOUNT_TOMAN.find(normalized)
         if (toman != null) {
             return "${toman.groupValues[1]} ${toman.groupValues[2]}"
         }
@@ -383,13 +466,7 @@ object LocalPersianSmsParser {
     }
 
     private fun extractExpiry(original: String): String? {
-        val patterns = listOf(
-            Regex("(تا\\s+پایان\\s+[^،.\\n]{2,22})"),
-            Regex("(تا\\s+تاریخ\\s+[^،.\\n]{2,20})"),
-            Regex("(تا\\s+امشب|تا\\s+فردا|فقط\\s+امروز|تا\\s+\\d+\\s+ساعت)"),
-            Regex("(اعتبار\\s*[:：]?\\s*[^،.\\n]{2,22})")
-        )
-        for (regex in patterns) {
+        for (regex in REGEX_EXPIRY_PATTERNS) {
             regex.find(original)?.groupValues?.getOrNull(1)?.let { return it.trim() }
         }
         return null
@@ -414,13 +491,10 @@ object LocalPersianSmsParser {
     }
 
     private fun detectTransactionType(lower: String, normalized: String): TransactionType {
-        val withdrawalSignals = listOf("برداشت", "خرید", "پرداخت", "انتقال از", "کسر", "withdraw", "debit")
-        val depositSignals = listOf("واریز", "افزایش", "دریافت", "برگشت وجه", "deposit", "credit")
-
-        val hasDeposit = depositSignals.any { lower.contains(it) }
-        val hasWithdrawal = withdrawalSignals.any { lower.contains(it) }
-        val hasPlusAmount = Regex("(?m)^\\+\\s*[0-9]{1,3}(?:[,٬][0-9]{3})+").containsMatchIn(normalized)
-        val hasMinusAmount = Regex("(?m)^-\\s*[0-9]{1,3}(?:[,٬][0-9]{3})+").containsMatchIn(normalized)
+        val hasDeposit = DEPOSIT_SIGNALS.any { lower.contains(it) }
+        val hasWithdrawal = WITHDRAWAL_SIGNALS.any { lower.contains(it) }
+        val hasPlusAmount = REGEX_PLUS_MONEY_LINE.containsMatchIn(normalized)
+        val hasMinusAmount = REGEX_MINUS_MONEY_LINE.containsMatchIn(normalized)
 
         return when {
             lower.contains("واریز") || hasPlusAmount -> TransactionType.DEPOSIT
@@ -438,11 +512,9 @@ object LocalPersianSmsParser {
             else -> "ریال"
         }
 
-        val labeled = Regex("(?:مبلغ|برداشت|واریز|خرید|انتقال|پرداخت)\\s*[:：\\-+\\s]*([0-9][0-9,٬.]{2,16})")
-        val signedLine = Regex("(?m)^[+-]\\s*([0-9]{1,3}(?:[,٬][0-9]{3})+)")
-        val match = labeled.find(normalized)
-            ?: signedLine.find(normalized)
-            ?: Regex("([0-9]{1,3}(?:[,٬][0-9]{3})+)\\s*(?:ریال|ريال|تومان)?").find(normalized)
+        val match = REGEX_AMOUNT_LABELED.find(normalized)
+            ?: REGEX_AMOUNT_SIGNED.find(normalized)
+            ?: REGEX_AMOUNT_FALLBACK.find(normalized)
 
         val raw = match?.groupValues?.getOrNull(1)?.replace(",", "")?.replace("٬", "")?.replace(".", "")
         val amount = raw?.toLongOrNull()
@@ -450,8 +522,7 @@ object LocalPersianSmsParser {
     }
 
     private fun extractBalance(normalized: String): String? {
-        val regex = Regex("(?:مانده|موجودی)\\s*[:：]?\\s*([0-9][0-9,٬]{2,18})\\s*(ریال|ريال|تومان)?")
-        val match = regex.find(normalized) ?: return null
+        val match = REGEX_BALANCE.find(normalized) ?: return null
         val number = match.groupValues[1]
         val unit = match.groupValues[2].ifBlank {
             if (normalized.contains("تومان")) "تومان" else "ریال"
@@ -460,18 +531,13 @@ object LocalPersianSmsParser {
     }
 
     private fun extractCardLast4(normalized: String): String? {
-        val star = Regex("\\*{2,}(\\d{4})").find(normalized)
+        val star = REGEX_CARD_STAR.find(normalized)
         if (star != null) return star.groupValues[1]
-        val labeled = Regex("(?:کارت|حساب)\\s*[:：]?\\s*\\d*[-*]*(\\d{4})").find(normalized)
-        return labeled?.groupValues?.getOrNull(1)
+        return REGEX_CARD_LABELED.find(normalized)?.groupValues?.getOrNull(1)
     }
 
     private fun extractTrackingCode(normalized: String): String? {
-        val labeled = Regex(
-            "(?:کد\\s*تحویل|کد\\s*رهگیری|کد\\s*پیگیری|بارکد|شماره\\s*سفارش|tracking)\\s*[:：#\\-]?\\s*([A-Za-z0-9\\-]{4,26})",
-            RegexOption.IGNORE_CASE
-        )
-        return labeled.find(normalized)?.groupValues?.getOrNull(1)
+        return REGEX_TRACKING_LABELED.find(normalized)?.groupValues?.getOrNull(1)
     }
 
     private fun detectOrderStatus(lower: String): String {
@@ -486,7 +552,7 @@ object LocalPersianSmsParser {
 
     private fun isPersonalMobileNumber(address: String): Boolean {
         val clean = normalizeDigits(address).replace(" ", "").replace("-", "")
-        return clean.matches(Regex("^(\\+98|0098|0)9\\d{9}$"))
+        return REGEX_PERSONAL_MOBILE.matches(clean)
     }
 
     private fun isAutomatedSender(address: String): Boolean {

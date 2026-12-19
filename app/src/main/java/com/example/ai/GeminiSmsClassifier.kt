@@ -1,11 +1,15 @@
 package com.example.ai
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.data.local.ClassifiedSmsEntity
 import com.example.data.model.ClassificationSource
 import com.example.data.model.SmsCategory
 import com.example.data.model.TransactionType
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -17,15 +21,20 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.IOException
 
 private const val TAG = "GeminiSmsClassifier"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 10_000L
+private const val FALLBACK_TIMEOUT_MS = 12_000L
+private const val TOTAL_BATCH_TIMEOUT_MS = 24_000L
+private const val MAX_BODY_CHARS_FOR_AI = 600
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -129,8 +138,30 @@ class GeminiSmsClassifier {
         )
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
+    fun isNetworkAvailable(context: Context): Boolean {
+        return runCatching {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
+    }
+
+    private fun isFirebaseReady(context: Context?): Boolean {
+        return runCatching {
+            if (context != null) {
+                FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+            } else {
+                FirebaseApp.getInstance()
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun isTransientAiFailure(e: Throwable): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is IOException) {
             return true
         }
         if (e is ServerException) {
@@ -154,7 +185,7 @@ class GeminiSmsClassifier {
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
@@ -163,76 +194,126 @@ class GeminiSmsClassifier {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    suspend fun classifyBatch(messages: List<ClassifiedSmsEntity>): List<ClassifiedSmsEntity> {
+    /**
+     * Offline-first, fail-safe wrapper around [classifyBatch].
+     * Always returns the input [messages] (already classified by LocalPersianSmsParser) unchanged
+     * whenever the device is offline, Firebase/AppCheck is unavailable, or a timeout/API failure occurs.
+     * Never crashes, freezes, or blocks SMS delivery or UI rendering.
+     */
+    suspend fun classifyBatchSafe(
+        context: Context?,
+        messages: List<ClassifiedSmsEntity>
+    ): List<ClassifiedSmsEntity> {
         if (messages.isEmpty()) return emptyList()
-
-        val promptBuilder = StringBuilder("Classify and extract structured data for these SMS messages:\n")
-        messages.forEach { msg ->
-            promptBuilder.append("---\n")
-            promptBuilder.append("id: ").append(msg.id).append("\n")
-            promptBuilder.append("sender: ").append(msg.senderName.ifBlank { msg.senderAddress }).append("\n")
-            promptBuilder.append("body: ").append(msg.body.replace("\n", " ")).append("\n")
+        if (context != null && !isNetworkAvailable(context)) {
+            Log.d(TAG, "Device offline or network unvalidated; keeping local parser classification.")
+            return messages
         }
-
-        val jsonString = runWithFallback { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(promptBuilder.toString()).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        if (!isFirebaseReady(context)) {
+            Log.w(TAG, "FirebaseApp unavailable; keeping local parser classification.")
+            return messages
+        }
+        return try {
+            withTimeout(TOTAL_BATCH_TIMEOUT_MS) {
+                val refined = classifyBatch(messages)
+                if (refined.isEmpty()) {
+                    messages
+                } else {
+                    val refinedById = refined.associateBy { it.id }
+                    messages.map { refinedById[it.id] ?: it }
                 }
             }
-            buffer.toString()
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Gemini batch classification timed out; keeping local parser results.")
+            messages
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.e(TAG, "Gemini batch classification failed safely; keeping local parser results", t)
+            messages
         }
+    }
 
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("پاسخ هوش مصنوعی خالی بود.")
-        }
+    suspend fun classifyBatch(messages: List<ClassifiedSmsEntity>): List<ClassifiedSmsEntity> =
+        withContext(Dispatchers.IO) {
+            if (messages.isEmpty()) return@withContext emptyList()
 
-        val root = JSONObject(jsonString)
-        val resultsArray = root.getJSONArray("results")
-        val byId = messages.associateBy { it.id.toString() }
-        val updated = mutableListOf<ClassifiedSmsEntity>()
-
-        for (i in 0 until resultsArray.length()) {
-            val item = resultsArray.getJSONObject(i)
-            val idStr = item.optString("id")
-            val original = byId[idStr] ?: continue
-
-            val category = SmsCategory.fromString(item.optString("category"))
-            val txType = item.optNullableString("transactionType")?.let { TransactionType.fromString(it).name }
-            val parsedAmount = if (item.has("amount") && !item.isNull("amount")) {
-                item.optLong("amount").takeIf { it > 0L }
-            } else {
-                original.amount
+            val promptBuilder = StringBuilder("Classify and extract structured data for these SMS messages:\n")
+            messages.forEach { msg ->
+                promptBuilder.append("---\n")
+                promptBuilder.append("id: ").append(msg.id).append("\n")
+                promptBuilder.append("sender: ").append(msg.senderName.ifBlank { msg.senderAddress }).append("\n")
+                promptBuilder.append("body: ").append(msg.body.replace("\n", " ").take(MAX_BODY_CHARS_FOR_AI)).append("\n")
             }
 
-            updated.add(
-                original.copy(
-                    category = category.name,
-                    classificationSource = ClassificationSource.GEMINI.name,
-                    confidence = 0.98f,
-                    promoCode = item.optNullableString("promoCode") ?: original.promoCode,
-                    brandName = item.optNullableString("brandName") ?: original.brandName,
-                    discountValue = item.optNullableString("discountValue") ?: original.discountValue,
-                    expiryText = item.optNullableString("expiryText") ?: original.expiryText,
-                    bankName = item.optNullableString("bankName") ?: original.bankName,
-                    transactionType = txType ?: original.transactionType,
-                    amount = parsedAmount,
-                    currencyLabel = item.optNullableString("currencyLabel") ?: original.currencyLabel,
-                    balanceText = item.optNullableString("balanceText") ?: original.balanceText,
-                    cardLast4 = item.optNullableString("cardLast4") ?: original.cardLast4,
-                    otpCode = item.optNullableString("otpCode") ?: original.otpCode,
-                    serviceName = item.optNullableString("serviceName") ?: original.serviceName,
-                    trackingCode = item.optNullableString("trackingCode") ?: original.trackingCode,
-                    orderStatus = item.optNullableString("orderStatus") ?: original.orderStatus,
-                    courierName = item.optNullableString("courierName") ?: original.courierName,
-                    aiSummary = item.optNullableString("aiSummary") ?: original.aiSummary
-                )
-            )
+            val jsonString = runWithFallback { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptBuilder.toString()).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
+                }
+                buffer.toString()
+            }
+
+            if (jsonString.isBlank()) {
+                Log.w(TAG, "Empty AI response; returning empty refinement list.")
+                return@withContext emptyList()
+            }
+
+            val root = runCatching { JSONObject(jsonString) }.getOrElse { e ->
+                Log.w(TAG, "Invalid JSON returned from AI", e)
+                return@withContext emptyList()
+            }
+            val resultsArray = root.optJSONArray("results") ?: return@withContext emptyList()
+            val byId = messages.associateBy { it.id.toString() }
+            val updated = mutableListOf<ClassifiedSmsEntity>()
+
+            for (i in 0 until resultsArray.length()) {
+                val item = resultsArray.optJSONObject(i) ?: continue
+                val idStr = item.optString("id")
+                val original = byId[idStr] ?: continue
+
+                runCatching {
+                    val category = SmsCategory.fromString(item.optString("category"))
+                    val txType = item.optNullableString("transactionType")?.let { TransactionType.fromString(it).name }
+                    val parsedAmount = if (item.has("amount") && !item.isNull("amount")) {
+                        item.optLong("amount").takeIf { it > 0L } ?: original.amount
+                    } else {
+                        original.amount
+                    }
+
+                    updated.add(
+                        original.copy(
+                            category = category.name,
+                            classificationSource = ClassificationSource.GEMINI.name,
+                            confidence = 0.98f,
+                            promoCode = item.optNullableString("promoCode") ?: original.promoCode,
+                            brandName = item.optNullableString("brandName") ?: original.brandName,
+                            discountValue = item.optNullableString("discountValue") ?: original.discountValue,
+                            expiryText = item.optNullableString("expiryText") ?: original.expiryText,
+                            bankName = item.optNullableString("bankName") ?: original.bankName,
+                            transactionType = txType ?: original.transactionType,
+                            amount = parsedAmount,
+                            currencyLabel = item.optNullableString("currencyLabel") ?: original.currencyLabel,
+                            balanceText = item.optNullableString("balanceText") ?: original.balanceText,
+                            cardLast4 = item.optNullableString("cardLast4") ?: original.cardLast4,
+                            otpCode = item.optNullableString("otpCode") ?: original.otpCode,
+                            serviceName = item.optNullableString("serviceName") ?: original.serviceName,
+                            trackingCode = item.optNullableString("trackingCode") ?: original.trackingCode,
+                            orderStatus = item.optNullableString("orderStatus") ?: original.orderStatus,
+                            courierName = item.optNullableString("courierName") ?: original.courierName,
+                            aiSummary = item.optNullableString("aiSummary") ?: original.aiSummary
+                        )
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Skipping malformed AI result item for sms id=$idStr", err)
+                }
+            }
+            updated
         }
-        return updated
-    }
 
     private fun JSONObject.optNullableString(key: String): String? {
         if (!has(key) || isNull(key)) return null
