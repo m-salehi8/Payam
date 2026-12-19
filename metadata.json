@@ -1,0 +1,6 @@
+{
+  "name": "PayamYar",
+  "description": "Smart dark-minimal SMS messenger with automatic coupon wallet, banking ledger, OTP quick-copy, order tracking, and spam filtering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
