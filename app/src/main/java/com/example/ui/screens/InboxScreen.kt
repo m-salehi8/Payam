@@ -1,10 +1,25 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,52 +30,46 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MarkChatRead
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Password
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MarkChatRead
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,46 +77,65 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClassifiedSmsEntity
 import com.example.data.model.SmsCategory
 import com.example.ui.ConversationThread
 import com.example.ui.PayamYarUiState
+import com.example.ui.components.AnimatedSelectionCheck
 import com.example.ui.components.EmptyCategoryCard
+import com.example.ui.components.HairlineCard
 import com.example.ui.components.LtrMonoCodeText
+import com.example.ui.components.MotionTokens
 import com.example.ui.components.QuickCopyButton
+import com.example.ui.components.SectionLabelHeader
+import com.example.ui.components.SkeletonConversationList
+import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.SwipeableConversationRow
 import com.example.ui.components.categoryAccentColor
+import com.example.ui.components.pressScale
 import com.example.ui.theme.BankDepositEmerald
 import com.example.ui.theme.BrandPrimary
-import com.example.ui.theme.BrandPrimaryContainer
 import com.example.ui.theme.DiscountAmber
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianBorderSubtle
+import com.example.ui.theme.LocalDisplaySettings
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.OrderViolet
 import com.example.ui.theme.OtpCyan
+import com.example.ui.theme.PayamYarTokens
 import com.example.ui.theme.PersonalSky
+import com.example.ui.theme.SelectionGreen
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.util.PersianFormatters
 import kotlin.math.abs
 
+enum class InboxSmartFilter(
+    val labelEn: String,
+    val labelFa: String,
+    val accent: Color
+) {
+    ALL("All", "همه", PayamYarTokens.Colors.AccentBlue),
+    PERSONAL("Personal", "شخصی", PersonalSky),
+    BANKS("Banks", "بانک‌ها", BankDepositEmerald),
+    OTP("OTP", "کد تایید", OtpCyan),
+    PROMOTIONS("Promotions", "تخفیف و تبلیغ", DiscountAmber),
+    ARCHIVED("Archived", "بایگانی", OrderViolet)
+}
+
 private val AVATAR_ACCENTS = listOf(
-    PersonalSky,
-    BrandPrimary,
-    BankDepositEmerald,
-    OrderViolet,
-    OtpCyan,
-    DiscountAmber
+    PayamYarTokens.Colors.AccentBlueBright,
+    PayamYarTokens.Colors.AccentPurple,
+    PayamYarTokens.Colors.AccentTeal,
+    PayamYarTokens.Colors.AccentAmber,
+    PayamYarTokens.Colors.AccentEmerald,
+    PayamYarTokens.Colors.AccentRose
 )
 
 internal fun senderAvatarColor(key: String): Color {
@@ -125,6 +153,7 @@ internal fun smsPartSummaryEn(text: String): String? {
     return "$remaining left • $parts SMS"
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun InboxScreen(
     uiState: PayamYarUiState,
@@ -135,52 +164,331 @@ fun InboxScreen(
     onOpenThread: (String) -> Unit,
     onOpenDetail: (Long) -> Unit,
     onCopiedFeedback: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Presentation-layer redesign actions (optional defaults preserve full backwards compatibility)
+    activeSmartFilter: InboxSmartFilter = InboxSmartFilter.ALL,
+    onSelectSmartFilter: (InboxSmartFilter) -> Unit = {},
+    pinnedSenders: Set<String> = emptySet(),
+    archivedSenders: Set<String> = emptySet(),
+    mutedSenders: Set<String> = emptySet(),
+    selectedSenders: Set<String> = emptySet(),
+    onToggleSelectSender: (String) -> Unit = {},
+    onTogglePinSender: (String) -> Unit = {},
+    onToggleArchiveSender: (String) -> Unit = {},
+    onDeleteSenderThread: (ConversationThread) -> Unit = {},
+    onNewMessageClick: () -> Unit = {},
+    onSearchClick: () -> Unit = {},
+    onSelectAllVisible: (List<String>) -> Unit = {},
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    // When actively searching, show unified search results across all categories
+    val display = LocalDisplaySettings.current
+    val isRtl = display.isRtl
+    val isSelectionMode = selectedSenders.isNotEmpty()
+
+    // 1) Active Search Results View
     if (uiState.searchQuery.isNotBlank()) {
         LazyColumn(
             modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "search_count") {
-                Text(
-                    text = "${uiState.allMessages.size} results found",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(bottom = 4.dp)
+                SectionLabelHeader(
+                    title = if (isRtl) {
+                        "${PersianFormatters.formatIntFa(uiState.allMessages.size, display.usePersianDigits)} نتیجه یافت شد"
+                    } else {
+                        "${PersianFormatters.formatIntFa(uiState.allMessages.size, display.usePersianDigits)} results found"
+                    }
                 )
             }
             if (uiState.allMessages.isEmpty()) {
                 item(key = "search_empty") {
                     EmptyCategoryCard(
-                        icon = Icons.Filled.Search,
-                        accent = BrandPrimary,
-                        title = "No messages found",
-                        subtitle = "Try searching with a different keyword, code, or sender."
+                        icon = Icons.Rounded.Search,
+                        accent = PayamYarTokens.Colors.AccentBlue,
+                        title = if (isRtl) "پیامی یافت نشد" else "No messages found",
+                        subtitle = if (isRtl) {
+                            "کلمه کلیدی، کد یا نام فرستنده دیگری را امتحان کنید."
+                        } else {
+                            "Try searching with a different keyword, code, or sender."
+                        }
                     )
                 }
             } else {
-                items(uiState.allMessages, key = { "search_${it.id}" }) { sms ->
-                    SearchMatchCard(sms = sms, onClick = { onOpenDetail(sms.id) })
+                item(key = "search_results_card") {
+                    HairlineCard {
+                        uiState.allMessages.forEachIndexed { idx, sms ->
+                            SearchMatchRow(sms = sms, onClick = { onOpenDetail(sms.id) })
+                            if (idx < uiState.allMessages.lastIndex) {
+                                HorizontalDivider(
+                                    color = PayamYarTokens.Colors.HairlineDivider,
+                                    thickness = 0.7.dp,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            item { Spacer(modifier = Modifier.height(72.dp)) }
         }
         return
     }
 
+    // Resolve thread pool based on smart category chip while keeping Inbox default identical to ViewModel
+    val allThreadsSorted = remember(uiState.allThreadsBySender) {
+        uiState.allThreadsBySender.values.sortedByDescending { it.latestMessage.timestamp }
+    }
+
+    val filteredThreads = remember(
+        uiState.inboxThreads,
+        allThreadsSorted,
+        activeSmartFilter,
+        archivedSenders
+    ) {
+        when (activeSmartFilter) {
+            InboxSmartFilter.ALL -> uiState.inboxThreads.filterNot { it.senderAddress in archivedSenders }
+            InboxSmartFilter.PERSONAL -> uiState.inboxThreads.filter {
+                it.senderAddress !in archivedSenders &&
+                    (it.latestMessage.categoryEnum == SmsCategory.PERSONAL || it.latestMessage.isOutgoing)
+            }
+            InboxSmartFilter.BANKS -> allThreadsSorted.filter {
+                it.senderAddress !in archivedSenders &&
+                    it.messages.any { m -> m.categoryEnum == SmsCategory.BANKING }
+            }
+            InboxSmartFilter.OTP -> allThreadsSorted.filter {
+                it.senderAddress !in archivedSenders &&
+                    it.messages.any { m -> m.categoryEnum == SmsCategory.OTP || !m.otpCode.isNullOrBlank() }
+            }
+            InboxSmartFilter.PROMOTIONS -> allThreadsSorted.filter {
+                it.senderAddress !in archivedSenders &&
+                    it.messages.any { m -> m.categoryEnum == SmsCategory.DISCOUNT || m.categoryEnum == SmsCategory.SPAM }
+            }
+            InboxSmartFilter.ARCHIVED -> allThreadsSorted.filter { it.senderAddress in archivedSenders }
+        }
+    }
+
+    // Group conversations into PINNED, RECENT (last 24h), and ALL — matching the reference showcase
+    val nowMs = remember(filteredThreads) { System.currentTimeMillis() }
+    val recentCutoffMs = nowMs - 24L * 60L * 60L * 1000L
+
+    val pinnedList = remember(filteredThreads, pinnedSenders) {
+        filteredThreads.filter { it.senderAddress in pinnedSenders || it.latestMessage.isPinned }
+    }
+    val pinnedKeys = remember(pinnedList) { pinnedList.map { it.senderAddress }.toHashSet() }
+    val recentList = remember(filteredThreads, pinnedKeys, recentCutoffMs) {
+        filteredThreads.filter {
+            it.senderAddress !in pinnedKeys && it.latestMessage.timestamp >= recentCutoffMs
+        }
+    }
+    val recentKeys = remember(recentList) { recentList.map { it.senderAddress }.toHashSet() }
+    val allOtherList = remember(filteredThreads, pinnedKeys, recentKeys) {
+        filteredThreads.filter {
+            it.senderAddress !in pinnedKeys && it.senderAddress !in recentKeys
+        }
+    }
+    val visibleSenderIds = remember(filteredThreads) { filteredThreads.map { it.senderAddress } }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 88.dp)
+        contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Showcase Primary Action Row: "+ New message" pill + Search icon button (or "Select all" chip in selection mode)
+        item(key = "inbox_action_bar") {
+            AnimatedContent(
+                targetState = isSelectionMode,
+                transitionSpec = {
+                    (fadeIn(MotionTokens.microTween(display.reduceMotion)))
+                        .togetherWith(fadeOut(MotionTokens.microTween(display.reduceMotion)))
+                },
+                label = "inboxActionRow",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            ) { selecting ->
+                if (selecting) {
+                    val allSelected = visibleSenderIds.isNotEmpty() &&
+                        visibleSenderIds.all { it in selectedSenders }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val selectAllInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = { onSelectAllVisible(visibleSenderIds) },
+                            interactionSource = selectAllInteraction,
+                            shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                            color = if (allSelected) SelectionGreen.copy(alpha = 0.16f) else PayamYarTokens.Colors.SurfaceElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (allSelected) SelectionGreen.copy(alpha = 0.50f) else PayamYarTokens.Colors.HairlineBorderStrong
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressScale(selectAllInteraction)
+                                .testTag("selection_select_all_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (allSelected) SelectionGreen else PayamYarTokens.Colors.SurfacePill
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = if (allSelected) Color(0xFF041309) else TextSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isRtl) "انتخاب همه" else "Select all",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+
+                        CircularIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = if (isRtl) "جستجو" else "Search",
+                            onClick = onSearchClick,
+                            testTagName = "selection_search_button"
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val newMsgInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = onNewMessageClick,
+                            interactionSource = newMsgInteraction,
+                            shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                            color = PayamYarTokens.Colors.AccentBlue,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressScale(newMsgInteraction)
+                                .testTag("compose_sms_pill_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isRtl) "پیام جدید" else "New message",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (uiState.totalUnreadCount > 0) {
+                                val readAllInteraction = remember { MutableInteractionSource() }
+                                Surface(
+                                    onClick = onMarkAllRead,
+                                    interactionSource = readAllInteraction,
+                                    shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                                    color = PayamYarTokens.Colors.SurfaceCard,
+                                    border = BorderStroke(1.dp, PayamYarTokens.Colors.HairlineBorder),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .pressScale(readAllInteraction)
+                                        .testTag("inbox_read_all_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DoneAll,
+                                            contentDescription = "Mark all as read",
+                                            tint = PayamYarTokens.Colors.AccentBlueBright,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = PersianFormatters.formatIntFa(
+                                                uiState.totalUnreadCount,
+                                                display.usePersianDigits
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PayamYarTokens.Colors.AccentBlueBright
+                                        )
+                                    }
+                                }
+                            }
+                            CircularIconButton(
+                                icon = Icons.Rounded.Search,
+                                contentDescription = if (isRtl) "جستجوی پیام‌ها" else "Search messages",
+                                onClick = onSearchClick,
+                                testTagName = "inbox_search_circle_button"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Horizontally scrollable Smart Category Chips
+        if (!isSelectionMode) {
+            item(key = "smart_category_chips") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val chips = if (archivedSenders.isNotEmpty()) {
+                        InboxSmartFilter.entries
+                    } else {
+                        InboxSmartFilter.entries.filter { it != InboxSmartFilter.ARCHIVED }
+                    }
+                    items(chips, key = { "chip_${it.name}" }) { chip ->
+                        SmartCategoryChip(
+                            filter = chip,
+                            selected = activeSmartFilter == chip,
+                            onClick = { onSelectSmartFilter(chip) }
+                        )
+                    }
+                }
+            }
+        }
+
         // Permission banner when SMS permission is not yet granted
         if (!uiState.hasSmsPermission) {
             item(key = "sms_permission_card") {
                 PermissionOnboardingCard(
                     onGrantClick = onRequestSmsPermission,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
         }
@@ -191,245 +499,440 @@ fun InboxScreen(
                 DefaultSmsPromptBanner(
                     onSetDefaultClick = onRequestDefaultSmsApp,
                     onDismiss = onDismissDefaultBanner,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
         }
 
-        // Fresh OTP Quick-Copy Strip (only shown if a real OTP arrived within the last 10 minutes)
+        // Fresh OTP Quick-Copy Strip (shown when a real OTP arrived within the last 10 minutes)
         val freshOtp = uiState.latestFreshOtp?.takeIf { PersianFormatters.isOtpFresh(it.timestamp) }
-        if (freshOtp != null) {
+        if (freshOtp != null && !isSelectionMode) {
             item(key = "fresh_otp_strip") {
                 FreshOtpQuickStrip(
                     sms = freshOtp,
                     onCopiedFeedback = onCopiedFeedback,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+
+        // Skeleton Shimmer Loader when syncing with empty data
+        if (uiState.isSyncing && filteredThreads.isEmpty()) {
+            item(key = "inbox_skeleton") {
+                SkeletonConversationList()
+            }
+        } else if (filteredThreads.isEmpty()) {
+            item(key = "inbox_empty") {
+                EmptyCategoryCard(
+                    icon = Icons.AutoMirrored.Rounded.Chat,
+                    accent = PayamYarTokens.Colors.AccentBlue,
+                    title = when {
+                        activeSmartFilter == InboxSmartFilter.ARCHIVED ->
+                            if (isRtl) "بایگانی خالی است" else "No archived chats"
+                        activeSmartFilter != InboxSmartFilter.ALL ->
+                            if (isRtl) "پیامی در این دسته نیست" else "Nothing in ${activeSmartFilter.labelEn}"
+                        else ->
+                            if (isRtl) "صندوق پیام شما مرتب است" else "Your inbox is spotless"
+                    },
+                    subtitle = if (isRtl) {
+                        "گفتگوهای شخصی، کدهای تایید و پیام‌های مهم اینجا بدون شلوغی نمایش داده می‌شوند."
+                    } else {
+                        "Personal chats, deliveries, and verification codes appear here—calm, quiet, and clutter-free."
+                    },
+                    actionLabel = if (activeSmartFilter != InboxSmartFilter.ALL) {
+                        if (isRtl) "نمایش همه پیام‌ها" else "Show all messages"
+                    } else {
+                        null
+                    },
+                    onAction = if (activeSmartFilter != InboxSmartFilter.ALL) {
+                        { onSelectSmartFilter(InboxSmartFilter.ALL) }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
-        }
-
-        // Inbox status & 1-tap Read All row
-        val filteredNoiseCount = uiState.spams.size + uiState.discounts.size
-        if (uiState.hasSmsPermission && (uiState.inboxThreads.isNotEmpty() || uiState.totalUnreadCount > 0)) {
-            item(key = "inbox_status_row") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = if (filteredNoiseCount > 0) {
-                            "${uiState.inboxThreads.size} chats • $filteredNoiseCount promos filtered"
-                        } else {
-                            "${uiState.inboxThreads.size} conversations"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+        } else {
+            // Grouped Card 1: PINNED
+            if (pinnedList.isNotEmpty()) {
+                item(key = "section_pinned") {
+                    ConversationSectionCard(
+                        sectionTitle = if (isRtl) "سنجاق‌شده" else "PINNED",
+                        threads = pinnedList,
+                        staggerOffset = 0,
+                        isSelectionMode = isSelectionMode,
+                        selectedSenders = selectedSenders,
+                        pinnedSenders = pinnedSenders,
+                        mutedSenders = mutedSenders,
+                        onOpenThread = onOpenThread,
+                        onToggleSelect = onToggleSelectSender,
+                        onTogglePin = onTogglePinSender,
+                        onToggleArchive = onToggleArchiveSender,
+                        onDeleteThread = onDeleteSenderThread,
+                        onCopiedFeedback = onCopiedFeedback,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope
                     )
-                    if (uiState.totalUnreadCount > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            onClick = onMarkAllRead,
-                            shape = RoundedCornerShape(12.dp),
-                            color = PersonalSky.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, PersonalSky.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("inbox_read_all_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DoneAll,
-                                    contentDescription = "Mark all as read",
-                                    tint = PersonalSky,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Read all (${uiState.totalUnreadCount})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PersonalSky
-                                )
-                            }
-                        }
+                }
+            }
+
+            // Grouped Card 2: RECENT (Last 24 hours)
+            if (recentList.isNotEmpty()) {
+                item(key = "section_recent") {
+                    ConversationSectionCard(
+                        sectionTitle = if (isRtl) "اخیر" else "RECENT",
+                        threads = recentList,
+                        staggerOffset = pinnedList.size,
+                        isSelectionMode = isSelectionMode,
+                        selectedSenders = selectedSenders,
+                        pinnedSenders = pinnedSenders,
+                        mutedSenders = mutedSenders,
+                        onOpenThread = onOpenThread,
+                        onToggleSelect = onToggleSelectSender,
+                        onTogglePin = onTogglePinSender,
+                        onToggleArchive = onToggleArchiveSender,
+                        onDeleteThread = onDeleteSenderThread,
+                        onCopiedFeedback = onCopiedFeedback,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope
+                    )
+                }
+            }
+
+            // Grouped Card 3: ALL
+            if (allOtherList.isNotEmpty()) {
+                item(key = "section_all") {
+                    ConversationSectionCard(
+                        sectionTitle = if (isRtl) "همه پیام‌ها" else "ALL",
+                        threads = allOtherList,
+                        staggerOffset = pinnedList.size + recentList.size,
+                        isSelectionMode = isSelectionMode,
+                        selectedSenders = selectedSenders,
+                        pinnedSenders = pinnedSenders,
+                        mutedSenders = mutedSenders,
+                        onOpenThread = onOpenThread,
+                        onToggleSelect = onToggleSelectSender,
+                        onTogglePin = onTogglePinSender,
+                        onToggleArchive = onToggleArchiveSender,
+                        onDeleteThread = onDeleteSenderThread,
+                        onCopiedFeedback = onCopiedFeedback,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun ConversationSectionCard(
+    sectionTitle: String,
+    threads: List<ConversationThread>,
+    staggerOffset: Int,
+    isSelectionMode: Boolean,
+    selectedSenders: Set<String>,
+    pinnedSenders: Set<String>,
+    mutedSenders: Set<String>,
+    onOpenThread: (String) -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onToggleArchive: (String) -> Unit,
+    onDeleteThread: (ConversationThread) -> Unit,
+    onCopiedFeedback: (String) -> Unit,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SectionLabelHeader(title = sectionTitle)
+        HairlineCard {
+            threads.forEachIndexed { idx, thread ->
+                val isSelected = thread.senderAddress in selectedSenders
+                val isPinned = thread.senderAddress in pinnedSenders || thread.latestMessage.isPinned
+                val isMuted = thread.senderAddress in mutedSenders
+
+                StaggeredEntrance(index = staggerOffset + idx) {
+                    SwipeableConversationRow(
+                        enabled = !isSelectionMode,
+                        isPinned = isPinned,
+                        onSwipePin = { onTogglePin(thread.senderAddress) },
+                        onSwipeArchive = { onToggleArchive(thread.senderAddress) },
+                        onSwipeDelete = { onDeleteThread(thread) }
+                    ) {
+                        NativeConversationRow(
+                            thread = thread,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            isPinned = isPinned,
+                            isMuted = isMuted,
+                            onClick = {
+                                if (isSelectionMode) {
+                                    onToggleSelect(thread.senderAddress)
+                                } else {
+                                    onOpenThread(thread.senderAddress)
+                                }
+                            },
+                            onLongClick = { onToggleSelect(thread.senderAddress) },
+                            onCopiedFeedback = onCopiedFeedback,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope
+                        )
                     }
                 }
-            }
-        }
-
-        if (uiState.inboxThreads.isEmpty()) {
-            if (uiState.hasSmsPermission && !uiState.isSyncing) {
-                item(key = "inbox_empty") {
-                    EmptyCategoryCard(
-                        icon = Icons.AutoMirrored.Filled.Chat,
-                        accent = PersonalSky,
-                        title = "Your inbox is spotless",
-                        subtitle = "Personal chats, deliveries, and verification codes appear here—free from spam and promos.",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+                if (idx < threads.lastIndex) {
+                    HorizontalDivider(
+                        color = PayamYarTokens.Colors.HairlineDivider,
+                        thickness = 0.7.dp,
+                        modifier = Modifier.padding(start = 70.dp, end = 14.dp)
                     )
                 }
-            }
-        } else {
-            items(uiState.inboxThreads, key = { "inbox_${it.senderAddress}" }) { thread ->
-                NativeConversationRow(
-                    thread = thread,
-                    onClick = { onOpenThread(thread.senderAddress) },
-                    onCopiedFeedback = onCopiedFeedback
-                )
-                HorizontalDivider(
-                    color = ObsidianBorderSubtle,
-                    thickness = 0.7.dp,
-                    modifier = Modifier.padding(start = 78.dp, end = 16.dp)
-                )
             }
         }
     }
 }
 
 @Composable
-private fun DefaultSmsPromptBanner(
-    onSetDefaultClick: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+private fun SmartCategoryChip(
+    filter: InboxSmartFilter,
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
+    val display = LocalDisplaySettings.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) {
+            filter.accent.copy(alpha = 0.20f)
+        } else {
+            PayamYarTokens.Colors.SurfaceCard
+        },
+        animationSpec = MotionTokens.microTween(display.reduceMotion),
+        label = "chipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            filter.accent.copy(alpha = 0.55f)
+        } else {
+            PayamYarTokens.Colors.HairlineBorder
+        },
+        animationSpec = MotionTokens.microTween(display.reduceMotion),
+        label = "chipBorder"
+    )
+    val chipIcon: ImageVector? = when (filter) {
+        InboxSmartFilter.ALL -> null
+        InboxSmartFilter.PERSONAL -> Icons.Rounded.Person
+        InboxSmartFilter.BANKS -> Icons.Rounded.AccountBalance
+        InboxSmartFilter.OTP -> Icons.Rounded.Password
+        InboxSmartFilter.PROMOTIONS -> Icons.Rounded.LocalOffer
+        InboxSmartFilter.ARCHIVED -> Icons.Rounded.Archive
+    }
+
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, PersonalSky.copy(alpha = 0.35f)),
-        modifier = modifier.fillMaxWidth()
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .pressScale(interactionSource)
+            .testTag("smart_filter_${filter.name.lowercase()}")
     ) {
-        Column(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PersonalSky.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MarkChatRead,
-                        contentDescription = null,
-                        tint = PersonalSky,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Set PayamYar as default SMS",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "Get calm chimes, silent spam filtering, and full two-way messaging",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("inbox_dismiss_default_banner")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Dismiss banner",
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Button(
-                onClick = onSetDefaultClick,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PersonalSky,
-                    contentColor = ObsidianBackground
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 8.dp)
-                    .heightIn(min = 48.dp)
-                    .testTag("inbox_set_default_sms_button")
-            ) {
-                Text(
-                    text = "Set as Default SMS App",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+            if (chipIcon != null) {
+                Icon(
+                    imageVector = chipIcon,
+                    contentDescription = null,
+                    tint = if (selected) filter.accent else TextMuted,
+                    modifier = Modifier.size(16.dp)
                 )
             }
+            Text(
+                text = if (display.isRtl) filter.labelFa else filter.labelEn,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) TextPrimary else TextSecondary
+            )
         }
     }
 }
 
+@Composable
+internal fun CircularIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    testTagName: String,
+    tint: Color = TextPrimary,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = CircleShape,
+        color = PayamYarTokens.Colors.SurfaceCard,
+        border = BorderStroke(1.dp, PayamYarTokens.Colors.HairlineBorder),
+        modifier = modifier
+            .size(48.dp)
+            .pressScale(interactionSource)
+            .testTag(testTagName)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun NativeConversationRow(
     thread: ConversationThread,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    isPinned: Boolean,
+    isMuted: Boolean,
     onClick: () -> Unit,
-    onCopiedFeedback: (String) -> Unit
+    onLongClick: () -> Unit,
+    onCopiedFeedback: (String) -> Unit,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?
 ) {
+    val display = LocalDisplaySettings.current
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+
     val latest = thread.latestMessage
     val latestCat = latest.categoryEnum
     val hasUnread = thread.unreadCount > 0
     val avatarAccent = when (latestCat) {
         SmsCategory.OTP -> OtpCyan
         SmsCategory.ORDER -> OrderViolet
+        SmsCategory.BANKING -> BankDepositEmerald
+        SmsCategory.DISCOUNT -> DiscountAmber
         else -> senderAvatarColor(thread.senderAddress)
     }
     val initial = thread.senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    val inlineCode = if (!latest.isOutgoing) (latest.otpCode ?: latest.trackingCode) else null
-    val previewPrefix = if (latest.isOutgoing) "You: " else ""
+    val inlineCode = if (!latest.isOutgoing && !isSelectionMode) {
+        latest.otpCode ?: latest.trackingCode
+    } else {
+        null
+    }
+    val previewPrefix = if (latest.isOutgoing) {
+        if (display.isRtl) "شما: " else "You: "
+    } else {
+        ""
+    }
+    val rowBg by animateColorAsState(
+        targetValue = if (isSelected) {
+            PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.12f)
+        } else {
+            PayamYarTokens.Colors.SurfaceCard
+        },
+        animationSpec = MotionTokens.microTween(display.reduceMotion),
+        label = "rowSelectBg"
+    )
+
+    val avatarSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                sharedContentState = rememberSharedContentState(key = "avatar_${thread.senderAddress}"),
+                animatedVisibilityScope = animatedVisibilityScope
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    val titleSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "title_${thread.senderAddress}"),
+                animatedVisibilityScope = animatedVisibilityScope
+            )
+        }
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .pressScale(interactionSource, pressedScale = 0.985f)
+            .background(rowBg)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
+            .padding(horizontal = 14.dp, vertical = 13.dp)
             .testTag("inbox_thread_${thread.senderAddress}"),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Native Messenger Avatar
+        // Animated selection check circle pops in on selection mode
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = fadeIn(MotionTokens.microTween(display.reduceMotion)),
+            exit = fadeOut(MotionTokens.microTween(display.reduceMotion))
+        ) {
+            AnimatedSelectionCheck(selected = isSelected)
+        }
+
+        // Round contact avatar or category icon
         Box(
-            modifier = Modifier
-                .size(50.dp)
+            modifier = avatarSharedModifier
+                .size(44.dp)
                 .clip(CircleShape)
-                .background(avatarAccent.copy(alpha = if (hasUnread) 0.22f else 0.16f))
+                .background(avatarAccent.copy(alpha = if (hasUnread) 0.22f else 0.14f))
                 .border(
                     width = if (hasUnread) 1.5.dp else 1.dp,
-                    color = avatarAccent.copy(alpha = if (hasUnread) 0.65f else 0.35f),
+                    color = avatarAccent.copy(alpha = if (hasUnread) 0.60f else 0.26f),
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center
         ) {
             when (latestCat) {
                 SmsCategory.OTP -> Icon(
-                    imageVector = Icons.Filled.Password,
+                    imageVector = Icons.Rounded.Password,
                     contentDescription = "OTP",
                     tint = OtpCyan,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 SmsCategory.ORDER -> Icon(
-                    imageVector = Icons.Filled.LocalShipping,
+                    imageVector = Icons.Rounded.LocalShipping,
                     contentDescription = "Order",
                     tint = OrderViolet,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
+                )
+                SmsCategory.BANKING -> Icon(
+                    imageVector = Icons.Rounded.AccountBalance,
+                    contentDescription = "Bank",
+                    tint = BankDepositEmerald,
+                    modifier = Modifier.size(20.dp)
+                )
+                SmsCategory.DISCOUNT -> Icon(
+                    imageVector = Icons.Rounded.LocalOffer,
+                    contentDescription = "Promo",
+                    tint = DiscountAmber,
+                    modifier = Modifier.size(20.dp)
                 )
                 else -> Text(
                     text = initial,
@@ -442,44 +945,71 @@ private fun NativeConversationRow(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            // Top Line: Sender Name + Timestamp
+            // Top Line: Contact Name + status icons + time
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = thread.senderName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = titleSharedModifier.weight(1f, fill = false)
+                    )
+                    if (isPinned) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = PayamYarTokens.Colors.AccentBlueBright,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (isMuted) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = "Muted",
+                            tint = TextMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = PersianFormatters.formatRowTime(
+                        timestamp = latest.timestamp,
+                        isRtl = display.isRtl,
+                        useJalali = display.useJalaliCalendar,
+                        usePersianDigits = display.usePersianDigits
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (hasUnread) PayamYarTokens.Colors.AccentBlueBright else TextMuted
+                )
+            }
+
+            // Bottom Line: One-line muted preview + unread badge/dot
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = thread.senderName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = PersianFormatters.formatRelativeTimeFa(latest.timestamp),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (hasUnread) PersonalSky else TextMuted
-                )
-            }
-
-            // Preview + Unread / Message count badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Text(
                     text = previewPrefix + latest.body.replace("\n", " "),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (hasUnread) FontWeight.Medium else FontWeight.Normal,
-                    color = if (hasUnread) TextPrimary else TextSecondary,
-                    maxLines = 2,
+                    color = if (hasUnread) TextPrimary.copy(alpha = 0.88f) else TextMuted,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -487,31 +1017,19 @@ private fun NativeConversationRow(
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .padding(top = 2.dp)
                             .clip(CircleShape)
-                            .background(PersonalSky)
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .background(PayamYarTokens.Colors.AccentBlue)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = thread.unreadCount.toString(),
+                            text = PersianFormatters.formatIntFa(
+                                thread.unreadCount,
+                                display.usePersianDigits
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = ObsidianBackground
-                        )
-                    }
-                } else if (thread.messageCount > 1) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianSurfaceElevated)
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = thread.messageCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = Color.White
                         )
                     }
                 }
@@ -520,14 +1038,18 @@ private fun NativeConversationRow(
             // Inline Smart Quick-Copy Chip when latest message has an OTP or Order delivery code
             if (!inlineCode.isNullOrBlank()) {
                 val chipAccent = if (latest.otpCode != null) OtpCyan else OrderViolet
-                val chipLabel = if (latest.otpCode != null) "OTP" else "Code"
+                val chipLabel = if (latest.otpCode != null) {
+                    if (display.isRtl) "کد تایید" else "OTP"
+                } else {
+                    if (display.isRtl) "کد رهگیری" else "Code"
+                }
                 Row(
                     modifier = Modifier
-                        .padding(top = 4.dp)
+                        .padding(top = 5.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(chipAccent.copy(alpha = 0.1f))
-                        .border(1.dp, chipAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                        .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                        .background(chipAccent.copy(alpha = 0.10f))
+                        .border(1.dp, chipAccent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -537,7 +1059,11 @@ private fun NativeConversationRow(
                         color = chipAccent
                     )
                     LtrMonoCodeText(
-                        code = if (latest.otpCode != null) PersianFormatters.formatOtpSpaced(inlineCode) else inlineCode,
+                        code = if (latest.otpCode != null) {
+                            PersianFormatters.formatOtpSpaced(inlineCode)
+                        } else {
+                            inlineCode
+                        },
                         color = TextPrimary,
                         fontSizeSp = 13,
                         letterSpacingSp = 1f
@@ -556,379 +1082,204 @@ private fun NativeConversationRow(
     }
 }
 
+/**
+ * Floating bottom action bar that slides up smoothly during Selection Mode
+ * (Pin, Mute, Archive, Delete).
+ */
 @Composable
-fun FullScreenConversationView(
-    thread: ConversationThread,
-    draftText: String,
-    isSending: Boolean,
-    onDraftChange: (String) -> Unit,
-    onSendClick: () -> Unit,
-    onBack: () -> Unit,
-    onOpenMessageDetail: (Long) -> Unit,
-    onMoveSenderToCategory: (SmsCategory) -> Unit,
-    onCopiedFeedback: (String) -> Unit,
+fun SelectionActionBottomBar(
+    visible: Boolean,
+    allPinned: Boolean,
+    allMuted: Boolean,
+    allArchived: Boolean,
+    onPin: () -> Unit,
+    onMute: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
-    var showMenu by remember { mutableStateOf(false) }
-    val avatarAccent = senderAvatarColor(thread.senderAddress)
-    val initial = thread.senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    val listState = rememberLazyListState()
-
-    // Always scroll cleanly to the newest message when opening or sending
-    LaunchedEffect(thread.senderAddress, thread.messages.size) {
-        if (thread.messages.isNotEmpty()) {
-            listState.scrollToItem(thread.messages.lastIndex)
-        }
-    }
-
-    Column(
+    val display = LocalDisplaySettings.current
+    val isRtl = display.isRtl
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            animationSpec = MotionTokens.standardSpring(display.reduceMotion),
+            initialOffsetY = { it }
+        ) + fadeIn(MotionTokens.microTween(display.reduceMotion)),
+        exit = slideOutVertically(
+            animationSpec = MotionTokens.standardSpring(display.reduceMotion),
+            targetOffsetY = { it }
+        ) + fadeOut(MotionTokens.microTween(display.reduceMotion)),
         modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        // Native Chat Top Bar
-        Surface(
-            color = ObsidianSurface,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(avatarAccent.copy(alpha = 0.16f))
-                            .border(1.dp, avatarAccent.copy(alpha = 0.35f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = initial,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = avatarAccent
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = thread.senderName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (thread.senderAddress != thread.senderName) {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = thread.senderAddress,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier.testTag("chat_more_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "Conversation options",
-                                tint = TextSecondary
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            containerColor = ObsidianSurfaceElevated
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Move sender to Spam", color = TextPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Block, contentDescription = null, tint = TextSecondary)
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onMoveSenderToCategory(SmsCategory.SPAM)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Move sender to Coupons", color = DiscountAmber) },
-                                onClick = {
-                                    showMenu = false
-                                    onMoveSenderToCategory(SmsCategory.DISCOUNT)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Move sender to Banking", color = BankDepositEmerald) },
-                                onClick = {
-                                    showMenu = false
-                                    onMoveSenderToCategory(SmsCategory.BANKING)
-                                }
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(color = ObsidianBorderSubtle)
-            }
-        }
-
-        // Chronological Two-Way Chat Bubbles
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(thread.messages, key = { "chat_msg_${it.id}" }) { msg ->
-                ChatMessageBubble(
-                    msg = msg,
-                    onClick = { onOpenMessageDetail(msg.id) },
-                    onCopiedFeedback = onCopiedFeedback
-                )
-            }
-        }
-
-        // Native Keyboard Composer Bar
-        ChatComposerBar(
-            text = draftText,
-            onTextChange = onDraftChange,
-            isSending = isSending,
-            canSend = draftText.isNotBlank() && !isSending,
-            onSendClick = onSendClick,
-            inputTestTag = "chat_message_input",
-            sendTestTag = "chat_send_button"
-        )
-    }
-}
-
-@Composable
-private fun ChatMessageBubble(
-    msg: ClassifiedSmsEntity,
-    onClick: () -> Unit,
-    onCopiedFeedback: (String) -> Unit
-) {
-    val isOutgoing = msg.isOutgoing
-    val bubbleCode = if (!isOutgoing) (msg.otpCode ?: msg.promoCode ?: msg.trackingCode) else null
-
-    // Standard LTR chat tails: outgoing on right (bottomEnd=6dp), incoming on left (bottomStart=6dp)
-    val bubbleShape = if (isOutgoing) {
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = 20.dp,
-            bottomEnd = 6.dp
-        )
-    } else {
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = 6.dp,
-            bottomEnd = 20.dp
-        )
-    }
-
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Surface(
-            shape = bubbleShape,
-            color = if (isOutgoing) BrandPrimaryContainer else ObsidianSurfaceElevated,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isOutgoing) BrandPrimary.copy(alpha = 0.42f) else ObsidianBorder
-            ),
+            shape = RoundedCornerShape(PayamYarTokens.Radii.FloatingBar),
+            color = PayamYarTokens.Colors.SurfaceFloatingBar,
+            border = BorderStroke(1.dp, PayamYarTokens.Colors.HairlineBorderStrong),
             modifier = Modifier
-                .fillMaxWidth(0.84f)
-                .clickable(onClick = onClick)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = msg.body,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextPrimary
+                SelectionBarAction(
+                    icon = Icons.Rounded.PushPin,
+                    label = if (isRtl) (if (allPinned) "برداشتن" else "سنجاق") else (if (allPinned) "Unpin" else "Pin"),
+                    tint = PayamYarTokens.Colors.AccentBlueBright,
+                    onClick = onPin,
+                    testTagName = "selection_action_pin"
                 )
-                if (!bubbleCode.isNullOrBlank()) {
-                    val accent = categoryAccentColor(msg.categoryEnum)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ObsidianSurface)
-                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        LtrMonoCodeText(
-                            code = bubbleCode,
-                            color = accent,
-                            fontSizeSp = 15
-                        )
-                        QuickCopyButton(
-                            textToCopy = bubbleCode,
-                            copyLabel = "SMS Code",
-                            accentColor = accent,
-                            onCopiedFeedback = onCopiedFeedback,
-                            buttonText = "Copy",
-                            testTagName = "bubble_copy_${msg.id}"
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = PersianFormatters.formatRelativeTimeFa(msg.timestamp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isOutgoing) BrandPrimary.copy(alpha = 0.8f) else TextMuted
-                    )
-                    if (isOutgoing) {
-                        Icon(
-                            imageVector = Icons.Filled.Done,
-                            contentDescription = "Sent",
-                            tint = BrandPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
+                SelectionBarAction(
+                    icon = Icons.Rounded.NotificationsOff,
+                    label = if (isRtl) (if (allMuted) "باصدا" else "بی‌صدا") else (if (allMuted) "Unmute" else "Mute"),
+                    tint = PayamYarTokens.Colors.AccentViolet,
+                    onClick = onMute,
+                    testTagName = "selection_action_mute"
+                )
+                SelectionBarAction(
+                    icon = if (allArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                    label = if (isRtl) (if (allArchived) "بازیابی" else "بایگانی") else (if (allArchived) "Unarchive" else "Archive"),
+                    tint = PayamYarTokens.Colors.AccentAmber,
+                    onClick = onArchive,
+                    testTagName = "selection_action_archive"
+                )
+                SelectionBarAction(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = if (isRtl) "حذف" else "Delete",
+                    tint = PayamYarTokens.Colors.AccentRose,
+                    onClick = onDelete,
+                    testTagName = "selection_action_delete"
+                )
             }
         }
     }
 }
 
 @Composable
-internal fun ChatComposerBar(
-    text: String,
-    onTextChange: (String) -> Unit,
-    isSending: Boolean,
-    canSend: Boolean,
-    onSendClick: () -> Unit,
-    inputTestTag: String,
-    sendTestTag: String,
+private fun SelectionBarAction(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTagName: String
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        color = Color.Transparent,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .pressScale(interactionSource)
+            .testTag(testTagName)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun DefaultSmsPromptBanner(
+    onSetDefaultClick: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val smsPartHint = smsPartSummaryEn(text)
-
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, ObsidianBorderSubtle),
+        shape = RoundedCornerShape(PayamYarTokens.Radii.Card),
+        color = PayamYarTokens.Colors.SurfaceCard,
+        border = BorderStroke(1.dp, PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.35f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (smsPartHint != null) {
-                Text(
-                    text = smsPartHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                TextField(
-                    value = text,
-                    onValueChange = onTextChange,
-                    placeholder = {
-                        Text(
-                            text = "Type a message...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextMuted
-                        )
-                    },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(24.dp),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences
-                    ),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = ObsidianSurfaceElevated,
-                        unfocusedContainerColor = ObsidianSurfaceElevated,
-                        disabledContainerColor = ObsidianSurfaceElevated,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        cursorColor = BrandPrimary
-                    ),
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(24.dp))
-                        .testTag(inputTestTag)
-                )
-
-                Surface(
-                    onClick = { if (canSend) onSendClick() },
-                    enabled = canSend,
-                    shape = CircleShape,
-                    color = if (canSend) BrandPrimary else ObsidianSurfaceElevated,
-                    border = if (canSend) null else BorderStroke(1.dp, ObsidianBorder),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag(sendTestTag)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(PayamYarTokens.Colors.AccentBlueSoft),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (isSending) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = BrandPrimary,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send SMS",
-                                tint = if (canSend) ObsidianBackground else TextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.MarkChatRead,
+                        contentDescription = null,
+                        tint = PayamYarTokens.Colors.AccentBlueBright,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Set PayamYar as default SMS",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Calm chimes, silent spam filtering, and full two-way messaging",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("inbox_dismiss_default_banner")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss banner",
+                        tint = TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Button(
+                onClick = onSetDefaultClick,
+                interactionSource = interactionSource,
+                shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PayamYarTokens.Colors.AccentBlue,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp)
+                    .heightIn(min = 48.dp)
+                    .pressScale(interactionSource)
+                    .testTag("inbox_set_default_sms_button")
+            ) {
+                Text(
+                    text = "Set as Default SMS App",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
@@ -940,10 +1291,11 @@ private fun FreshOtpQuickStrip(
     onCopiedFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val display = LocalDisplaySettings.current
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, OtpCyan.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(PayamYarTokens.Radii.Card),
+        color = PayamYarTokens.Colors.SurfaceCard,
+        border = BorderStroke(1.dp, OtpCyan.copy(alpha = 0.42f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("inbox_fresh_otp_strip")
@@ -957,7 +1309,7 @@ private fun FreshOtpQuickStrip(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "New OTP • ${sms.serviceName ?: sms.senderName}",
+                    text = (if (display.isRtl) "کد تایید جدید • " else "New OTP • ") + (sms.serviceName ?: sms.senderName),
                     style = MaterialTheme.typography.labelMedium,
                     color = OtpCyan,
                     maxLines = 1,
@@ -988,16 +1340,17 @@ private fun PermissionOnboardingCard(
     onGrantClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(PayamYarTokens.Radii.CardLarge),
+        color = PayamYarTokens.Colors.SurfaceCard,
+        border = BorderStroke(1.dp, PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.42f)),
         modifier = modifier
             .fillMaxWidth()
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(BrandPrimary.copy(alpha = 0.16f), Color.Transparent),
+                        colors = listOf(PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.16f), Color.Transparent),
                         center = Offset(size.width * 0.15f, size.height * 0.15f),
                         radius = size.width * 0.7f
                     )
@@ -1015,15 +1368,15 @@ private fun PermissionOnboardingCard(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(BrandPrimaryContainer)
-                        .border(1.dp, BrandPrimary.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                        .clip(CircleShape)
+                        .background(PayamYarTokens.Colors.AccentBlueSoft)
+                        .border(1.dp, PayamYarTokens.Colors.AccentBlue.copy(alpha = 0.45f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.LockOpen,
+                        imageVector = Icons.Rounded.LockOpen,
                         contentDescription = "SMS permission",
-                        tint = BrandPrimary,
+                        tint = PayamYarTokens.Colors.AccentBlueBright,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -1042,14 +1395,16 @@ private fun PermissionOnboardingCard(
             }
             Button(
                 onClick = onGrantClick,
-                shape = RoundedCornerShape(14.dp),
+                interactionSource = interactionSource,
+                shape = RoundedCornerShape(PayamYarTokens.Radii.Pill),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BrandPrimary,
-                    contentColor = ObsidianBackground
+                    containerColor = PayamYarTokens.Colors.AccentBlue,
+                    contentColor = Color.White
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .pressScale(interactionSource)
                     .testTag("grant_sms_permission_button")
             ) {
                 Text(text = "Grant SMS & Contacts Access", style = MaterialTheme.typography.labelLarge)
@@ -1059,18 +1414,21 @@ private fun PermissionOnboardingCard(
 }
 
 @Composable
-private fun SearchMatchCard(
+private fun SearchMatchRow(
     sms: ClassifiedSmsEntity,
     onClick: () -> Unit
 ) {
+    val display = LocalDisplaySettings.current
     val cat = sms.categoryEnum
     val accent = categoryAccentColor(cat)
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, ObsidianBorder),
-        modifier = Modifier.fillMaxWidth()
+        interactionSource = interactionSource,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interactionSource, pressedScale = 0.985f)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1103,7 +1461,12 @@ private fun SearchMatchCard(
                     )
                 }
                 Text(
-                    text = PersianFormatters.formatRelativeTimeFa(sms.timestamp),
+                    text = PersianFormatters.formatRowTime(
+                        timestamp = sms.timestamp,
+                        isRtl = display.isRtl,
+                        useJalali = display.useJalaliCalendar,
+                        usePersianDigits = display.usePersianDigits
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )

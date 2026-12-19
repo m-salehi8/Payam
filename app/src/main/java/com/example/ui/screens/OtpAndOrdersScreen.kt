@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,18 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.Password
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -43,15 +45,15 @@ import com.example.ui.components.EmptyCategoryCard
 import com.example.ui.components.LtrMonoCodeText
 import com.example.ui.components.QuickCopyButton
 import com.example.ui.components.SegmentedDarkSwitcher
-import com.example.ui.components.SourcePill
+import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.pressScale
 import com.example.ui.theme.BankDepositEmerald
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.LocalDisplaySettings
 import com.example.ui.theme.OrderViolet
 import com.example.ui.theme.OrderVioletContainer
 import com.example.ui.theme.OtpCyan
 import com.example.ui.theme.OtpCyanContainer
+import com.example.ui.theme.PayamYarTokens
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -67,16 +69,18 @@ fun OtpAndOrdersScreen(
     onCopiedFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val display = LocalDisplaySettings.current
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "otp_order_switcher") {
             SegmentedDarkSwitcher(
-                firstLabel = OtpOrderSegment.OTP.labelFa,
+                firstLabel = if (display.isRtl) "کدهای تایید" else OtpOrderSegment.OTP.labelFa,
                 firstCount = otps.size,
-                secondLabel = OtpOrderSegment.ORDER.labelFa,
+                secondLabel = if (display.isRtl) "سفارش و مرسوله" else OtpOrderSegment.ORDER.labelFa,
                 secondCount = orders.size,
                 isFirstSelected = selectedSegment == OtpOrderSegment.OTP,
                 firstAccent = OtpCyan,
@@ -90,38 +94,42 @@ fun OtpAndOrdersScreen(
             if (otps.isEmpty()) {
                 item(key = "empty_otps") {
                     EmptyCategoryCard(
-                        icon = Icons.Filled.Password,
+                        icon = Icons.Rounded.Password,
                         accent = OtpCyan,
-                        title = "No OTP codes yet",
+                        title = if (display.isRtl) "کد تاییدی یافت نشد" else "No OTP codes yet",
                         subtitle = "Verification codes and one-time banking passwords appear here automatically with a large copy button."
                     )
                 }
             } else {
-                items(otps, key = { "otp_${it.id}" }) { otp ->
-                    OtpVaultCard(
-                        sms = otp,
-                        onOpenDetail = { onOpenDetail(otp.id) },
-                        onCopiedFeedback = onCopiedFeedback
-                    )
+                itemsIndexed(otps, key = { _, it -> "otp_${it.id}" }) { index, otp ->
+                    StaggeredEntrance(index = index) {
+                        OtpVaultCard(
+                            sms = otp,
+                            onOpenDetail = { onOpenDetail(otp.id) },
+                            onCopiedFeedback = onCopiedFeedback
+                        )
+                    }
                 }
             }
         } else {
             if (orders.isEmpty()) {
                 item(key = "empty_orders") {
                     EmptyCategoryCard(
-                        icon = Icons.Filled.LocalShipping,
+                        icon = Icons.Rounded.LocalShipping,
                         accent = OrderViolet,
-                        title = "No orders or packages yet",
+                        title = if (display.isRtl) "سفارش یا مرسوله‌ای نیست" else "No orders or packages yet",
                         subtitle = "Delivery updates from Digikala, SnappBox, Post, and Tipax appear here with tracking and handoff codes."
                     )
                 }
             } else {
-                items(orders, key = { "order_${it.id}" }) { order ->
-                    OrderTrackerCard(
-                        sms = order,
-                        onOpenDetail = { onOpenDetail(order.id) },
-                        onCopiedFeedback = onCopiedFeedback
-                    )
+                itemsIndexed(orders, key = { _, it -> "order_${it.id}" }) { index, order ->
+                    StaggeredEntrance(index = index) {
+                        OrderTrackerCard(
+                            sms = order,
+                            onOpenDetail = { onOpenDetail(order.id) },
+                            onCopiedFeedback = onCopiedFeedback
+                        )
+                    }
                 }
             }
         }
@@ -136,17 +144,20 @@ private fun OtpVaultCard(
     onOpenDetail: () -> Unit,
     onCopiedFeedback: (String) -> Unit
 ) {
+    val display = LocalDisplaySettings.current
     val isFresh = PersianFormatters.isOtpFresh(sms.timestamp)
     val accent = if (isFresh) OtpCyan else TextMuted
+    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, if (isFresh) OtpCyan.copy(alpha = 0.45f) else ObsidianBorder),
+        shape = RoundedCornerShape(PayamYarTokens.Radii.CardLarge),
+        color = PayamYarTokens.Colors.SurfaceCard,
+        border = BorderStroke(1.dp, if (isFresh) OtpCyan.copy(alpha = 0.42f) else PayamYarTokens.Colors.HairlineBorder),
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (isFresh) 1f else 0.78f)
-            .clickable(onClick = onOpenDetail)
+            .pressScale(interactionSource, pressedScale = 0.985f)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onOpenDetail)
             .testTag("otp_card_${sms.id}")
     ) {
         Column(
@@ -169,11 +180,11 @@ private fun OtpVaultCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isFresh) OtpCyanContainer else ObsidianSurfaceElevated),
+                            .background(if (isFresh) OtpCyanContainer else PayamYarTokens.Colors.SurfaceElevated),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.VerifiedUser,
+                            imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = "OTP code",
                             tint = accent,
                             modifier = Modifier.size(20.dp)
@@ -189,7 +200,11 @@ private fun OtpVaultCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = PersianFormatters.formatRelativeTimeFa(sms.timestamp),
+                            text = PersianFormatters.formatRelativeTimeFa(
+                                timestamp = sms.timestamp,
+                                isRtl = display.isRtl,
+                                usePersianDigits = display.usePersianDigits
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted
                         )
@@ -199,7 +214,7 @@ private fun OtpVaultCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isFresh) OtpCyan.copy(alpha = 0.16f) else ObsidianSurfaceElevated)
+                        .background(if (isFresh) OtpCyan.copy(alpha = 0.16f) else PayamYarTokens.Colors.SurfaceElevated)
                         .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -215,8 +230,8 @@ private fun OtpVaultCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(ObsidianSurfaceElevated)
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+                        .background(PayamYarTokens.Colors.SurfaceElevated)
+                        .border(1.dp, PayamYarTokens.Colors.HairlineBorder, RoundedCornerShape(16.dp))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -257,6 +272,8 @@ private fun OrderTrackerCard(
     onOpenDetail: () -> Unit,
     onCopiedFeedback: (String) -> Unit
 ) {
+    val display = LocalDisplaySettings.current
+    val interactionSource = remember { MutableInteractionSource() }
     val rawStatus = sms.orderStatus.orEmpty()
     val stepIndex = when {
         rawStatus.contains("تحویل شده") -> 3
@@ -271,12 +288,13 @@ private fun OrderTrackerCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, OrderViolet.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(PayamYarTokens.Radii.CardLarge),
+        color = PayamYarTokens.Colors.SurfaceCard,
+        border = BorderStroke(1.dp, OrderViolet.copy(alpha = 0.34f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenDetail)
+            .pressScale(interactionSource, pressedScale = 0.985f)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onOpenDetail)
             .testTag("order_card_${sms.id}")
     ) {
         Column(
@@ -300,11 +318,11 @@ private fun OrderTrackerCard(
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(OrderVioletContainer)
-                            .border(1.dp, OrderViolet.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            .border(1.dp, OrderViolet.copy(alpha = 0.32f), RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.LocalShipping,
+                            imageVector = Icons.Rounded.LocalShipping,
                             contentDescription = "Order",
                             tint = OrderViolet,
                             modifier = Modifier.size(20.dp)
@@ -320,7 +338,11 @@ private fun OrderTrackerCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = PersianFormatters.formatRelativeTimeFa(sms.timestamp),
+                            text = PersianFormatters.formatRelativeTimeFa(
+                                timestamp = sms.timestamp,
+                                isRtl = display.isRtl,
+                                usePersianDigits = display.usePersianDigits
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted
                         )
@@ -344,7 +366,6 @@ private fun OrderTrackerCard(
                 }
             }
 
-            // 3-step sleek delivery progress bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -362,7 +383,7 @@ private fun OrderTrackerCard(
                                 .height(4.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (active) OrderViolet else ObsidianSurfaceElevated
+                                    if (active) OrderViolet else PayamYarTokens.Colors.SurfaceElevated
                                 )
                         )
                         Text(
@@ -380,8 +401,8 @@ private fun OrderTrackerCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(ObsidianSurfaceElevated)
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
+                        .background(PayamYarTokens.Colors.SurfaceElevated)
+                        .border(1.dp, PayamYarTokens.Colors.HairlineBorder, RoundedCornerShape(14.dp))
                         .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
